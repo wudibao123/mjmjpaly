@@ -256,6 +256,20 @@
     }));
   }
 
+  /* 纯音乐兜底：这首歌压根没有歌词（或解析完是空的）时，塞一行“纯音乐，请欣赏”，
+     让所有歌词舞台——包括形态模式的 PV 画布——都有东西可画，而不是整屏空白。
+     逐字时间在开头 3 秒内排完，行尾挂在音频时长上，唱完就一直亮着。 */
+  function fallbackLyric() {
+    const text = '纯音乐，请欣赏';
+    const chars = Array.from(text);
+    const start = 0.6;
+    const step = 0.24;
+    const words = chars.map((ch, i) => ({ text: ch, start: start + i * step, end: start + (i + 1) * step }));
+    const dur = state.duration || (audioEl && audioEl.duration) || 0;
+    const end = dur > 5 ? dur : 600;
+    return [{ time: start, end: end, text: text, tr: '', words: words }];
+  }
+
   async function loadLyric(id) {
     state.lyricsData = [];
     state.cachedLyricPositions = [];
@@ -269,6 +283,11 @@
         state.cachedLyricPositions = buildPositions(state.lyricsData);
       }
     } catch (e) { console.warn('lyric failed', e); }
+    // 没有歌词 / 纯音乐：走兜底，别让舞台空着
+    if (!state.lyricsData.length && String((state.currentTrack && state.currentTrack.id) || '') === String(id)) {
+      state.lyricsData = fallbackLyric();
+      state.cachedLyricPositions = buildPositions(state.lyricsData);
+    }
   }
 
   let sourceWatchdog = null;
@@ -322,13 +341,19 @@
     state.currentTrack = track;
     onChange();
     try {
-      const url = await NCM.songUrl(track.id);
+      const resolved = await NCM.resolvePlay(track.id);
       if (seq !== loadSeq) return false;
-      if (!url) { toast('该歌曲暂无可用音源（可能需要 VIP）'); return false; }
-      // 直链播放（用户要求：不走代理）：CDN 直链 http 先试、https 兜底。
-      // 跨域直链下绝不接 WebAudio——createMediaElementSource 一接管就是「有进度、没声音」。
+      if (!resolved || !resolved.url) {
+        toast('没有可用音源：' + ((resolved && resolved.reason) || '换个平台或换一首'));
+        return false;
+      }
+      const url = resolved.url;
+      // 个别平台的 CDN 要特定 Referer 才放行，参考头交给本机 /proxy 带上
+      const q = resolved.headers && Object.keys(resolved.headers).length
+        ? '&ref=' + encodeURIComponent(JSON.stringify(resolved.headers))
+        : '';
       mediaFallback = {
-        chain: [url, url.replace(/^http:\/\//i, 'https://')],
+        chain: ['/proxy?url=' + encodeURIComponent(url) + q],
         idx: 0,
         active: true,
       };

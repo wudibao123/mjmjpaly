@@ -45,7 +45,15 @@
     });
     if (NCM.cookie && !p.has('cookie')) p.set('cookie', cookieHeader(NCM.cookie));
     const res = await fetch('/api' + path + '?' + p.toString());
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) {
+      // 服务端把具体原因放在 body.error 里（各平台的失败原因都在这里），别只甩一个 HTTP 502
+      let detail = '';
+      try {
+        const j = await res.clone().json();
+        detail = (j && (j.error || j.msg || j.message)) || '';
+      } catch (e) { /* 不是 JSON 就拉倒 */ }
+      throw new Error(detail || ('HTTP ' + res.status));
+    }
     return res.json();
   };
 
@@ -78,6 +86,10 @@
 
   // 从本地缓存恢复登录态
   NCM.restore = async function () {
+    // 非网易云平台没有 Cookie 登录：直接看平台自己的登录态
+    if ((NCM.platform || 'netease') !== 'netease') {
+      return await NCM.refreshProfile();
+    }
     try {
       const r = await fetch('/auth/load');
       const j = await r.json();
@@ -246,55 +258,209 @@
     return NCM.profile;
   };
 
-  /* ===== 歌单 / 曲目 / 搜索 ===== */
+  /* ===== 多平台：当前平台 / 平台清单 ===== */
+NCM.platform = (function () {
+  try { return localStorage.getItem('mjmj.platform') || ''; } catch (e) { return ''; }
+})();
+NCM.platformList = [];
+
+/** 拉一次平台清单（含各平台登录形态），并让服务端记住当前平台 */
+NCM.loadPlatforms = async function (prefer) {
+  try {
+    const r = await fetch('/platforms');
+    const j = await r.json();
+    NCM.platformList = (j && j.platforms) || [];
+    if (!NCM.platform || !NCM.platformList.some((p) => p.id === NCM.platform)) {
+      NCM.platform = prefer || j.current || 'netease';
+    }
+    await NCM.setPlatform(NCM.platform);
+    return NCM.platformList;
+  } catch (e) {
+    console.warn('load platforms failed', e);
+    return [];
+  }
+};
+
+/** 切平台：服务端当前平台、本地记忆、登录态一起切 */
+NCM.setPlatform = async function (id) {
+  if (!id) return;
+  NCM.platform = id;
+  try { localStorage.setItem('mjmj.platform', id); } catch (e) {}
+  try {
+    await fetch('/platforms/current', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+  } catch (e) { console.warn('set platform failed', e); }
+  // 换了平台，上一个平台的 profile 不能继续挂在界面上
+  NCM.profile = null;
+  emitAuth();
+  await NCM.refreshProfile();
+};
+
+NCM.platformInfo = function (id) {
+  return NCM.platformList.find((p) => p.id === (id || NCM.platform)) || null;
+};
+
+/** 当前平台的登录态（网易云仍走原来的 /api/login/status） */
+NCM.refreshProfile = async function () {
+  const pid = NCM.platform || 'netease';
+  if (pid === 'netease') {
+    if (!NCM.cookie) { NCM.profile = null; emitAuth(); return false; }
+    const ok = await NCM.checkLoginStatus();
+    if (!ok) NCM.profile = null;
+    emitAuth();
+    return ok;
+  }
+  try {
+    const r = await fetch('/api/platform/' + pid + '/login/status');
+    const j = await r.json();
+    NCM.profile = j && j.loggedIn ? (j.profile || { nickname: '已登录', avatarUrl: '' }) : null;
+  } catch (e) {
+    NCM.profile = null;
+  }
+  emitAuth();
+  return Boolean(NCM.profile);
+};
+
+/** 在任意平台上扫码：start → 轮询 → confirmed */
+NCM.platformQr = {
+  timer: null,
+  key: '',
+  stop() {
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    if (this.key) {
+      const k = this.key, pid = this._pid;
+      this.key = '';
+      fetch('/api/platform/' + pid + '/login/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: k }),
+      }).catch(function () {});
+    }
+  },
+  async start(pid, onState) {
+    this.stop();
+    this._pid = pid;
+    const started = Date.now();
+    try {
+      const r = await fetch('/api/platform/' + pid + '/login/start', { method: 'POST' });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || '获取二维码失败');
+      this.key = j.key;
+      onState({ stage: 'qr', qrimg: j.qrimg, url: j.url, kind: j.kind });
+      this.timer = setInterval(() => this.poll(onState, started), 2500);
+    } catch (e) {
+      onState({ stage: 'error', message: e.message });
+    }
+  },
+  async poll(onState, started) {
+    if (!this.key) return;
+    if (Date.now() - started > 240000) {
+      this.stop();
+      onState({ stage: 'timeout' });
+      return;
+    }
+    try {
+      const r = await fetch('/api/platform/' + this._pid + '/login/check?key=' + encodeURIComponent(this.key));
+      const j = await r.json();
+      if (!j.ok) { onState({ stage: 'error', message: j.error || '轮询失败' }); return; }
+      if (j.state === 'confirmed') {
+        this.stop();
+        onState({ stage: 'authorized' });
+        await NCM.refreshProfile();
+        onState({ stage: 'success' });
+      } else if (j.state === 'expired') {
+        this.stop();
+        onState({ stage: 'expired' });
+      } else {
+        onState({ stage: 'wait', state: j.state });
+      }
+    } catch (e) {
+      onState({ stage: 'error', message: '轮询失败' });
+    }
+  },
+};
+
+  const isNet = () => (NCM.platform || 'netease') === 'netease';
+
   NCM.myPlaylists = async function (uid) {
+    if (!isNet()) {
+      const j = await NCM.get('/my/playlists', { platform: NCM.platform });
+      if (!j || !j.ok) throw new Error((j && j.error) || '获取歌单失败');
+      // 统一成网易云那套字段，界面不用分别处理
+      return (j.playlists || []).map(function (p) {
+        return {
+          id: p.id, name: p.name, coverImgUrl: p.pic,
+          trackCount: p.trackCount || 0, liked: p.liked,
+          creator: { nickname: NCM.profile ? NCM.profile.nickname : '' },
+        };
+      });
+    }
     const j = await NCM.get('/user/playlist', { uid: uid || (NCM.profile && NCM.profile.userId), limit: 200 });
     if (j.code !== 200) throw new Error('获取歌单失败');
     return j.playlist || [];
   };
 
   NCM.playlistTracks = async function (id) {
+    if (!isNet()) {
+      const j = await NCM.get('/my/playlist-tracks', { id: String(id), platform: NCM.platform });
+      if (!j || !j.ok) throw new Error((j && j.error) || '获取歌单歌曲失败');
+      return (j.songs || []).map(normalizeTrack);
+    }
     const j = await NCM.get('/playlist/track/all', { id, limit: 1000 });
     if (j.code !== 200) throw new Error('获取歌单歌曲失败');
     return j.songs || j.tracks || [];
   };
 
   NCM.search = async function (keywords, limit = 30) {
-    const j = await NCM.get('/cloudsearch', { keywords, limit, type: 1 });
-    if (j.code !== 200 || !j.result) throw new Error('搜索失败');
-    return (j.result.songs || []).map(normalizeTrack);
+    const pid = NCM.platform || 'netease';
+    const j = await NCM.get('/search', { keywords, limit, platform: pid });
+    if (!j || !j.ok) throw new Error((j && j.error) || '搜索失败');
+    // 非网易云的条目已经是统一结构，直接过一遍 normalizeTrack 兼容两种字段
+    return (j.songs || []).map(function (s) { return normalizeTrack(s); });
   };
 
   NCM.songUrl = async function (id) {
-    // 原样返回 CDN 给的地址（多为 http）：走本机 /proxy 抓取，服务端不受页面混合内容限制，
-    // 这里硬升 https 会让 mXXX.music.126.net 的 https 抓不到音源，代理一挂就退回跨域直连 → WebAudio 静音
-    const pick = (j) => (j && j.code === 200 && j.data && j.data[0] && j.data[0].url ? String(j.data[0].url) : null);
-    /**
-     * 每一档重试 3 次。网易云对同一出口 IP 会间歇性回 -460「检测到您的网络环境存在风险」，
-     * 同一个请求隔一两百毫秒重发基本就能过；以前一次失败就换下一档、4 档全败就返回 null，
-     * 结果就是明明有音源却弹「暂无可用音源」、进度条一动不动。
-     */
-    const once = async (path, params) => {
-      for (let i = 0; i < 3; i++) {
-        try {
-          const j = await NCM.get(path, params);
-          if (j && j.code === 200) return j;   // 200 却没 url = 这档真没音源，交给上层换档，不做无意义重试
-        } catch (e) { /* HTTP 400 / -460，重试 */ }
-        await new Promise((r) => setTimeout(r, 160 * (i + 1)));
-      }
-      return null;
-    };
-    // v1 接口多档位降级：exhigh → higher → standard → lossless
-    for (const level of ['exhigh', 'higher', 'standard', 'lossless']) {
-      let u = pick(await once('/song/url/v1', { id, level }));
-      // 登录态可能早就失效了：带 cookie 全灭时再以游客身份试一次，别让一条过期 cookie 把整首歌唱死
-      if (!u) u = pick(await once('/song/url/v1', { id, level, cookie: '' }));
-      if (u) return u;
+    const r = await NCM.resolvePlay(id);
+    return r.url || null;
+  };
+
+  /** 取播放地址（带音源参考头）：统一的 /api/play-url，id 里自带平台前缀 */
+  NCM.resolvePlay = async function (id) {
+    try {
+      const params = { id: String(id) };
+      if (NCM.quality) params.quality = NCM.quality;
+      const j = await NCM.get('/play-url', params);
+      if (j && j.url) return { url: String(j.url), headers: j.headers || {}, preview: !!j.preview, quality: j.quality || '', reason: '' };
+      return { url: '', headers: {}, preview: false, quality: '', reason: (j && j.reason) || '没有可用音源' };
+    } catch (e) {
+      return { url: '', headers: {}, preview: false, quality: '', reason: (e && e.message) || '取音源失败' };
     }
-    // 老接口兜底：部分歌曲 v1 全档拿不到（-460 风控），老 /song/url 仍可拿到 128k
-    let legacy = pick(await once('/song/url', { id, br: 128000 }));
-    if (!legacy) legacy = pick(await once('/song/url', { id, br: 128000, cookie: '' }));
-    return legacy;
+  };
+
+  /** 音质偏好：标准 / 高 / 无损 */
+  NCM.quality = (function () {
+    try { return localStorage.getItem('mjmj.quality') || 'standard'; } catch (e) { return 'standard'; }
+  })();
+  NCM.setQuality = async function (q) {
+    if (!['standard', 'high', 'lossless'].includes(q)) return;
+    NCM.quality = q;
+    try { localStorage.setItem('mjmj.quality', q); } catch (e) {}
+    try { await fetch('/api/audio-quality?quality=' + encodeURIComponent(q)); } catch (e) {}
+  };
+  NCM.loadQuality = async function () {
+    try {
+      const r = await fetch('/api/audio-quality');
+      const j = await r.json();
+      if (j && j.quality) {
+        // 本地有记忆就用本地的，否则跟服务端
+        const local = (function () { try { return localStorage.getItem('mjmj.quality'); } catch (e) { return null; } })();
+        if (!local && j.quality) NCM.quality = j.quality;
+      }
+    } catch (e) { /* 用默认 */ }
+    await NCM.setQuality(NCM.quality);
   };
 
   /* 逐字歌词：走 /lyric/new（NeteaseCloudMusicApi 的 lyric_new → /api/song/lyric/v1，
@@ -302,30 +468,50 @@
      yrc 每字自带 <起始ms,时长ms,0>，这才是 Folia 那种“念白慢、高亮也跟着慢”的数据来源；
      老 /lyric 只有行级时间，拿它做卡拉OK只能按行均分，必然算歪。 */
   NCM.lyric = async function (id) {
-    let j = null;
-    try { j = await NCM.get('/lyric/new', { id, yv: 1, ytv: 1 }); } catch (e) { console.warn('lyric/new failed', e); }
-    if (j && j.code === 200) {
-      const lyricOf = (o) => (o && o.lyric) || '';
-      const yrc = lyricOf(j.yrc) || (j.lrc && j.lrc.yrc && lyricOf(j.lrc.yrc)) || '';
-      const lrc = lyricOf(j.lrc) || '';
-      const ytlrc = lyricOf(j.ytlrc) || (j.lrc && j.lrc.ytlrc && lyricOf(j.lrc.ytlrc)) || '';
-      const tlrc = lyricOf(j.tlyric) || '';
-      if (yrc || lrc) {
-        return { yrc: yrc, lrc: lrc, tr: ytlrc || tlrc, ytr: ytlrc, wordByWord: !!yrc };
+    // 网易云：保持原来那条路（/lyric/new 直连，逐字 yrc 本来就有），一个字都不动
+    if (isNet()) {
+      let j = null;
+      try { j = await NCM.get('/lyric/new', { id, yv: 1, ytv: 1 }); } catch (e) { console.warn('lyric/new failed', e); }
+      if (j && j.code === 200) {
+        const lyricOf = (o) => (o && o.lyric) || '';
+        const yrc = lyricOf(j.yrc) || (j.lrc && j.lrc.yrc && lyricOf(j.lrc.yrc)) || '';
+        const lrc = lyricOf(j.lrc) || '';
+        const ytlrc = lyricOf(j.ytlrc) || (j.lrc && j.lrc.ytlrc && lyricOf(j.lrc.ytlrc)) || '';
+        const tlrc = lyricOf(j.tlyric) || '';
+        if (yrc || lrc) {
+          return { yrc: yrc, lrc: lrc, tr: ytlrc || tlrc, ytr: ytlrc, wordByWord: !!yrc };
+        }
       }
+      try {
+        const old = await NCM.get('/lyric', { id });
+        if (old && old.code === 200 && old.lrc && old.lrc.lyric) {
+          return { yrc: '', lrc: old.lrc.lyric, tr: (old.tlyric && old.tlyric.lyric) || '', ytr: '', wordByWord: false };
+        }
+      } catch (e) { console.warn('lyric fallback failed', e); }
+      return null;
     }
-    /* 兜底：服务端版本旧、或这首确实没有逐字歌词时仍要出词（走行级） */
+    // 其它平台：统一走后端 /api/lyric（各家逐字已在后端转成同一套 YRC）
     try {
-      const old = await NCM.get('/lyric', { id });
-      if (old && old.code === 200 && old.lrc && old.lrc.lyric) {
-        return { yrc: '', lrc: old.lrc.lyric, tr: (old.tlyric && old.tlyric.lyric) || '', ytr: '', wordByWord: false };
-      }
-    } catch (e) { console.warn('lyric fallback failed', e); }
+      const j = await NCM.get('/lyric', { id: String(id) });
+      if (!j || !j.ok) return null;
+      return {
+        yrc: j.yrc || '',
+        lrc: j.lrc || '',
+        tr: j.tr || '',
+        ytr: '',
+        wordByWord: !!j.wordByWord,
+      };
+    } catch (e) { console.warn('lyric failed', e); }
     return null;
   };
 
   /* 我喜欢的音乐（收藏） */
   NCM.likedTracks = async function (uid) {
+    if (!isNet()) {
+      const j = await NCM.get('/my/liked', { platform: NCM.platform });
+      if (!j || !j.ok) throw new Error((j && j.error) || '获取收藏列表失败');
+      return (j.songs || []).map(normalizeTrack);
+    }
     const uid2 = uid || (NCM.profile && NCM.profile.userId);
     if (!uid2) throw new Error('未登录');
     const j = await NCM.get('/likelist', { uid: uid2 });
@@ -341,6 +527,14 @@
   let likeCache = { at: 0, ids: null };
 
   NCM.likedIds = async function (force) {
+    if (!isNet()) {
+      const now = Date.now();
+      if (!force && likeCache.ids && now - likeCache.at < 30000) return likeCache.ids;
+      const j = await NCM.get('/my/liked-ids', { platform: NCM.platform, force: force ? 1 : '' });
+      if (!j || !j.ok) throw new Error((j && j.error) || '获取收藏列表失败');
+      likeCache = { at: now, ids: new Set((j.ids || []).map(String)) };
+      return likeCache.ids;
+    }
     const now = Date.now();
     if (!force && likeCache.ids && now - likeCache.at < 30000) return likeCache.ids;
     const uid = NCM.profile && NCM.profile.userId;
@@ -353,6 +547,24 @@
 
   /* 收藏 / 取消收藏：Folia netease.ts 的 likeSong(id, like) → /like?id=&like= */
   NCM.setLike = async function (id, like) {
+    if (!isNet()) {
+      const r = await fetch('/api/my/like?platform=' + encodeURIComponent(NCM.platform), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: String(id), like: Boolean(like) }),
+      });
+      const j = await r.json().catch(function () { return null; });
+      if (!j || !j.ok) {
+        const msg = (j && j.error) || ('HTTP ' + r.status);
+        if (/auth|login/i.test(msg)) throw new Error('请先登录');
+        throw new Error(msg);
+      }
+      const raw = String(id).replace(/^[a-z0-9]+:/i, '');
+      if (likeCache.ids) {
+        if (like) likeCache.ids.add(raw); else likeCache.ids.delete(raw);
+      }
+      return j;
+    }
     const j = await NCM.get('/like', { id: id, like: like ? 'true' : 'false' });
     if (j.code === 301) throw new Error('请先登录');
     if (j.code !== 200) throw new Error(j.msg || j.message || ('收藏接口返回 ' + (j.code || '?') + '）'));
@@ -367,15 +579,29 @@
   };
 
   function normalizeTrack(t) {
-    const ar = t.ar || t.artists || [];
+    // 网易云的条目是 ar/al 结构，其它平台已经是 artists/album/pic 的扁平结构
+    if (Array.isArray(t.ar) || (t.al && typeof t.al === 'object')) {
+      const ar = t.ar || [];
+      return {
+        id: t.id,
+        name: t.name,
+        artists: ar.map((a) => a.name).join(' / '),
+        artistsList: ar.map((a) => ({ id: a.id, name: a.name })),
+        album: ((t.al || {}).name || ''),
+        pic: ((t.al || {}).picUrl || ''),
+        duration: t.dt || 0,
+        provider: 'netease',
+      };
+    }
     return {
       id: t.id,
-      name: t.name,
-      artists: ar.map((a) => a.name).join(' / '),
-      artistsList: ar.map((a) => ({ id: a.id, name: a.name })),
-      album: ((t.al || t.album || {}).name || ''),
-      pic: ((t.al || t.album || {}).picUrl || ''),
-      duration: t.dt || t.duration || 0,
+      name: t.name || '',
+      artists: t.artists || '',
+      artistsList: [],
+      album: t.album || '',
+      pic: t.pic || '',
+      duration: t.duration || 0,
+      provider: t.provider || '',
     };
   }
 

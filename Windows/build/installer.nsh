@@ -1,8 +1,21 @@
-; MJMJ 安装脚本扩展：
-;   1) 安装过程中把每一步在做的事打印到安装页的详情区（配合模板里 ShowInstDetails show / SetDetailsPrint both）
-;   2) 安装完成把 resources\cli 登记进用户 PATH，卸载时移除
+; ============================================================================
+; MJMJ 安装后处理（electron-builder 的 nsis.include，会在安装段里展开）
+;   页面级皮肤见 build\installer-skin.nsh（需要 patch 模板，见 build\patch-nsis-skin.ps1）
+; ============================================================================
+!include "LogicLib.nsh"
+
+; ---------------------------------------------------------------- 默认目录
+!macro customInit
+  IfFileExists "D:\*.*" mjmjHasDriveD
+  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\MJMJ"
+  Goto mjmjInitDone
+  mjmjHasDriveD:
+  StrCpy $INSTDIR "D:\MJMJ"
+  mjmjInitDone:
+!macroend
+
+; ---------------------------------------------------------------- 安装后
 !macro customInstall
-  ; 解压文件阶段由 NSIS 逐条打印"正在解压: xxx"，这里继续补后续步骤
   DetailPrint "正在写入程序清单与注册表信息..."
   DetailPrint "正在注册 mjplay 命令行到用户 PATH..."
   ExecWait 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\cli\register-path.ps1" -Action add -Dir "$INSTDIR\resources\cli"'

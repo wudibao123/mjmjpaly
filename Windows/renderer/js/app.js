@@ -61,9 +61,9 @@
   };
 
   /* ===== 灵动岛 Tabs ===== */
-  const tabGlass = $('tabGlass'), tabBg = $('tabBg'), tabLyric = $('tabLyric'), tabSettings = $('tabSettings');
-  const panelGlass = $('panelGlass'), panelBg = $('panelBg'), panelLyric = $('panelLyric'), panelSettings = $('panelSettings');
-  const islandTabs = [[tabGlass, panelGlass], [tabBg, panelBg], [tabLyric, panelLyric], [tabSettings, panelSettings]];
+  const tabGlass = $('tabGlass'), tabBg = $('tabBg'), tabLyric = $('tabLyric'), tabPv = $('tabPv'), tabSettings = $('tabSettings');
+  const panelGlass = $('panelGlass'), panelBg = $('panelBg'), panelLyric = $('panelLyric'), panelPv = $('panelPv'), panelSettings = $('panelSettings');
+  const islandTabs = [[tabGlass, panelGlass], [tabBg, panelBg], [tabLyric, panelLyric], [tabPv, panelPv], [tabSettings, panelSettings]];
   function showIslandTab(tab) {
     for (const [t, p] of islandTabs) {
       const on = t === tab;
@@ -122,6 +122,20 @@
     { id: 'mrfloat',  name: '浮游',     en: 'Levitate' },
     { id: 'mrbilin',  name: '译文双行', en: 'Bilingual' },
   ];
+  /* 形态（PV 歌词舞台）：不走 DOM 歌词层，整屏交给 #lyric-pv 画布。
+     单独成组，只出现在灵动岛的「形态」tab 里，不混进「歌词样式」。 */
+  const PV_STYLE_LIST = [
+    { id: 'pvtypo',    name: '文字PV',  en: 'Typo PV',  src: '日式排版 · 框线 · 尘埃 · 色分离' },
+    { id: 'pvkinetic', name: '动态文字', en: 'Kinetic',  src: '大色块 · 逐组滑入 · 节拍弹跳' },
+    { id: 'pvwa',      name: '和风',    en: 'Wa',       src: '竖排 · 纸纹 · 朱印 · 落花' },
+    { id: 'pvpop',     name: '波普',    en: 'Pop',      src: '网点 · 厚描边 · 逐字弹跳' },
+    { id: 'pvballad',  name: '叙事',    en: 'Ballad',   src: '衬线 · 宽字距 · 渐显细线' },
+    { id: 'pvhorror',  name: '恐怖',    en: 'Horror',   src: '抖动 · 撕裂切片 · 血滴' },
+    { id: 'pvecho',    name: '透明回声', en: 'Echo',     src: '空心字 · 多重残影 · 玻璃质感' },
+    { id: 'pvneon',    name: '霓虹灯管', en: 'Neon',     src: '玻璃管 · 外发光 · 灯管倒影' },
+    { id: 'pvchrome',  name: '镀铬',    en: 'Chrome',   src: '金属渐变 · 棱线高光 · 横向扫光' },
+    { id: 'pvstencil', name: '镂空稿纸', en: 'Stencil',  src: '方格纸 · 凿刻空心 · 墨迹渗开' },
+  ];
   const LYRIC_SPAN = {
     aperture: 1, stardust: 1, neon: 1, depth: 2, triline: 1, radiant: 3, silent: 1,
     crawl: 2, dolly: 2, orbit: 3, holo: 1, flip: 1,
@@ -134,6 +148,7 @@
     mrcinema: 2, mrktv: 1, mrglow: 1, mrglitch: 1, mrfloat: 2, mrbilin: 1,
   };
   const SPACE_STYLES = ['tunnel', 'sphere', 'helix', 'dome', 'torus', 'constellation', 'abyss'];
+  const PV_STYLES = ['pvtypo', 'pvkinetic', 'pvwa', 'pvpop', 'pvballad', 'pvhorror', 'pvecho', 'pvneon', 'pvchrome', 'pvstencil'];
   const lyricStage = $('lyric-stage');
   let lyricStyle = localStorage.getItem('mjmj.lyricStyle') || 'liquid';
   if (!LYRIC_STYLES.some((s) => s.id === lyricStyle)) lyricStyle = 'liquid';
@@ -558,17 +573,40 @@
     /* 记住每组最后一次选择：切背景分组时回到这一组自己的样式 */
     if (FOLIA_LYRIC.indexOf(id) >= 0) localStorage.setItem('mjmj.foliaLyric', id);
     if (MR_LYRIC.indexOf(id) >= 0) localStorage.setItem('mjmj.mrLyric', id);
+    if (PV_STYLES.indexOf(id) >= 0) localStorage.setItem('mjmj.pvLyric', id);
     document.body.dataset.lyricStyle = id;
     if (id === 'cosmos' || SPACE_STYLES.indexOf(id) >= 0) document.body.dataset.space = '1';
     else delete document.body.dataset.space;
     lyricStageKey = '';
     resetCosmosCamera();
     if (window.MJMJLyricGL) MJMJLyricGL.invalidate();
+    /* PV 形态：背景层整组退场，屏幕交给 #lyric-pv */
+    document.body.classList.toggle('pv-mode', PV_STYLES.indexOf(id) >= 0);
     if (lyricStage && id !== 'cosmos' && SPACE_STYLES.indexOf(id) < 0) {
       ['--cx', '--cy', '--cz', '--cry', '--crx'].forEach((k) => lyricStage.style.removeProperty(k));
       lyricStage.innerHTML = '';
     }
     renderLyricStyleCards();
+    renderPvStyleCards();
+  }
+
+  function renderPvStyleCards() {
+    const grid = $('pvStyleGrid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    PV_STYLE_LIST.forEach((s) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lyric-style-card pv-card' + (s.id === lyricStyle ? ' active' : '');
+      btn.innerHTML = '<div class="ls-name">' + s.name + '</div>'
+        + '<div class="ls-en">' + s.en + '</div>'
+        + '<div class="ls-src">' + (s.src || '') + '</div>';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applyLyricStyle(s.id);
+      });
+      grid.appendChild(btn);
+    });
   }
 
   let lastTrText = null;
@@ -595,6 +633,8 @@
     if (lyricStyle === 'cosmos') { renderCosmos(st, idx); return; }
     if (SPACE_STYLES.indexOf(lyricStyle) >= 0) { renderSpace(st, idx, lyricStyle); return; }
     if (lyricStyle === 'chat') { renderChat(st, idx); return; }
+    /* PV 系：整屏交给 #lyric-pv 画布，DOM 层清空不再参与 */
+    if (PV_STYLES.indexOf(lyricStyle) >= 0) { empty(); return; }
 
     const span = LYRIC_SPAN[lyricStyle] || 1;
     const key = lyricStyle + '|' + idx;
@@ -634,6 +674,7 @@
   (function lyricLoop() {
     renderLyricStage();
     if (window.MJMJLyricGL) MJMJLyricGL.tick();
+    if (window.MJMJLyricPV) MJMJLyricPV.tick();
     requestAnimationFrame(lyricLoop);
   })();
 
@@ -642,11 +683,26 @@
     saveLyricStyleBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       localStorage.setItem('mjmj.lyricStyle', lyricStyle);
-      saveLyricStyleBtn.innerText = '已保存：' + (LYRIC_STYLES.find((s) => s.id === lyricStyle) || {}).name;
+      saveLyricStyleBtn.innerText = '已保存：' + ((LYRIC_STYLES.concat(PV_STYLE_LIST).find((s) => s.id === lyricStyle) || {}).name || '样式');
       saveLyricStyleBtn.classList.add('saved');
       setTimeout(() => {
         saveLyricStyleBtn.innerText = '保存此配置';
         saveLyricStyleBtn.classList.remove('saved');
+      }, 1500);
+    });
+  }
+
+  /* ===== 形态：PV 歌词 ===== */
+  const savePvBtn = $('savePvBtn');
+  if (savePvBtn) {
+    savePvBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nm = (PV_STYLE_LIST.find((s) => s.id === lyricStyle) || {}).name || '形态';
+      savePvBtn.innerText = '已保存：' + nm;
+      savePvBtn.classList.add('saved');
+      setTimeout(() => {
+        savePvBtn.innerText = '保存此形态';
+        savePvBtn.classList.remove('saved');
       }, 1500);
     });
   }
@@ -708,6 +764,32 @@
       if (typeof toast === 'function') toast('配置已保存');
     });
   }
+
+  /* ===== 音质设置 ===== */
+  const QUALITY_TEXT = { standard: '标准', high: '高', lossless: '无损' };
+  const qualityPicker = $('qualityPicker');
+  const vQuality = $('v-quality');
+  function paintQuality() {
+    if (!qualityPicker) return;
+    Array.prototype.forEach.call(qualityPicker.querySelectorAll('.q-btn'), (b) => {
+      b.classList.toggle('active', b.dataset.q === NCM.quality);
+    });
+    if (vQuality) vQuality.innerText = QUALITY_TEXT[NCM.quality] || '标准';
+  }
+  if (qualityPicker) {
+    qualityPicker.addEventListener('click', async (e) => {
+      const btn = e.target.closest('.q-btn');
+      if (!btn) return;
+      await NCM.setQuality(btn.dataset.q);
+      paintQuality();
+      toast('音质：' + (QUALITY_TEXT[NCM.quality] || '标准'));
+      // 正在播放就按新音质重取一次，不然要等下一首才生效
+      if (Player.state && Player.state.currentTrack) {
+        Player.loadTrack(Player.state.currentTrack, !Player.state.paused);
+      }
+    });
+  }
+  NCM.loadQuality().then(paintQuality).catch(paintQuality);
 
   /* ===== 背景模式 ===== */
   /* 自选背景图持久化：Blob 直接进 IndexedDB，双端通用，重启后自动读回 */
@@ -1121,7 +1203,7 @@
       plistList.innerHTML = '';
       list.forEach((pl) => {
         const item = el('div', 'pl-item');
-        item.innerHTML = `<img src="${pl.coverImgUrl || ''}" onerror="this.style.visibility='hidden'"><div class="pi-meta"><div class="pi-name">${esc(pl.name)}</div><div class="pi-sub">${pl.trackCount || 0} 首${pl.creator && pl.creator.nickname ? ' · ' + esc(pl.creator.nickname) : ''}</div></div>`;
+        item.innerHTML = `<img src="${coverSrc(pl.coverImgUrl)}" onerror="this.style.visibility='hidden'"><div class="pi-meta"><div class="pi-name">${esc(pl.name)}</div><div class="pi-sub">${pl.trackCount || 0} 首${pl.creator && pl.creator.nickname ? ' · ' + esc(pl.creator.nickname) : ''}</div></div>`;
         item.addEventListener('click', () => openPlaylist(pl));
         plistList.appendChild(item);
       });
@@ -1131,6 +1213,18 @@
   }
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  /**
+   * 封面地址：各平台图床都有防盗链，统一走本机 /img 代理（同样是同源，画布不会被污染）。
+   * 已经是本机代理或 data: 的原样返回。
+   */
+  function coverSrc(url) {
+    if (!url) return '';
+    const s = String(url).trim();
+    if (!s || s.startsWith('data:') || s.startsWith('/')) return s;
+    if (!/^https?:\/\//i.test(s)) return '';
+    return '/img?url=' + encodeURIComponent(s);
   }
 
   async function openPlaylist(pl) {
@@ -1154,7 +1248,7 @@
     tracks.forEach((t, i) => {
       const item = el('div', 'pl-item');
       item.dataset.index = String(i);
-      item.innerHTML = `<img src="${t.pic || ''}" onerror="this.style.visibility='hidden'"><div class="pi-meta"><div class="pi-name">${esc(t.name)}</div><div class="pi-sub">${esc(t.artists)}${t.album ? ' · ' + esc(t.album) : ''}</div></div><div class="pi-dur">${durText(t.duration)}</div>`;
+      item.innerHTML = `<img src="${coverSrc(t.pic)}" onerror="this.style.visibility='hidden'"><div class="pi-meta"><div class="pi-name">${esc(t.name)}</div><div class="pi-sub">${esc(t.artists)}${t.album ? ' · ' + esc(t.album) : ''}</div></div><div class="pi-dur">${durText(t.duration)}</div>`;
       item.addEventListener('click', async () => {
         await Player.playQueue(tracks, i);
         plistPanel.classList.add('open');
@@ -1230,14 +1324,17 @@
   $('searchBtn').addEventListener('click', () => {
     searchModal.classList.add('open');
     searchInput.value = '';
+    renderPlatformBar();
     renderHistory();
     setTimeout(() => searchInput.focus(), 80);
   });
   $('searchClose').addEventListener('click', () => searchModal.classList.remove('open'));
   searchModal.addEventListener('click', (e) => { if (e.target === searchModal) searchModal.classList.remove('open'); });
 
+  let lastSearchKw = '';
   function doSearch(keywords) {
-    searchResultsEl.innerHTML = '<div class="sr-empty">搜索中…</div>';
+    lastSearchKw = keywords;
+    searchResultsEl.innerHTML = '<div class="sr-empty">在「' + esc((NCM.platformInfo() || {}).name || '当前平台') + '」搜索中…</div>';
     NCM.search(keywords, 30).then((songs) => {
       if (!songs.length) { searchResultsEl.innerHTML = '<div class="sr-empty">没有找到相关歌曲</div>'; return; }
       addHistory(keywords);
@@ -1261,7 +1358,7 @@
     container.innerHTML = '';
     songs.forEach((t, i) => {
       const item = el('div', 'sr-item');
-      item.innerHTML = `<img src="${t.pic || ''}" onerror="this.style.visibility='hidden'"><div class="sr-meta"><div class="sr-name">${esc(t.name)}</div><div class="sr-sub">${artistLinks(t)}${t.album ? ' · ' + esc(t.album) : ''}</div></div><div class="sr-dur">${durText(t.duration)}</div>`;
+      item.innerHTML = `<img src="${coverSrc(t.pic)}" onerror="this.style.visibility='hidden'"><div class="sr-meta"><div class="sr-name">${esc(t.name)}</div><div class="sr-sub">${artistLinks(t)}${t.album ? ' · ' + esc(t.album) : ''}</div></div><div class="sr-dur">${durText(t.duration)}</div>`;
       item.querySelectorAll('.sr-artist').forEach((b) => {
         b.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -1310,7 +1407,7 @@
       list.innerHTML = '';
       songs.forEach((t, i) => {
         const item = el('div', 'sr-item');
-        item.innerHTML = `<img src="${t.pic || ''}" onerror="this.style.visibility='hidden'"><div class="sr-meta"><div class="sr-name">${esc(t.name)}</div><div class="sr-sub">${esc(t.album || '')}</div></div><div class="sr-dur">${durText(t.duration)}</div>`;
+        item.innerHTML = `<img src="${coverSrc(t.pic)}" onerror="this.style.visibility='hidden'"><div class="sr-meta"><div class="sr-name">${esc(t.name)}</div><div class="sr-sub">${esc(t.album || '')}</div></div><div class="sr-dur">${durText(t.duration)}</div>`;
         item.addEventListener('click', async () => {
           await Player.playQueue(songs, i);
           artistModal.classList.remove('open');
@@ -1409,7 +1506,9 @@
   const loginModal = $('login-modal');
   const lmTabQr = $('lmTabQr'), lmTabCookie = $('lmTabCookie');
   const lmPaneQr = $('lmPaneQr'), lmPaneCookie = $('lmPaneCookie');
-  const qrImg = $('qrImg'), qrStatus = $('qrStatus');
+  const qrImg = $('qrImg'), qrStatus = $('qrStatus'), qrHint = $('qrHint');
+  const platformBar = $('platformBar');
+  const browserPane = $('browserPane'), qrRefresh = $('qrRefresh');
   const userChip = $('userChip');
   const userMenu = $('user-menu');
 
@@ -1418,34 +1517,207 @@
   $('lmClose').addEventListener('click', closeLogin);
   loginModal.addEventListener('click', (e) => { if (e.target === loginModal) closeLogin(); });
 
+  /** 平台切换条：登录弹窗和搜索弹窗各一份，切完搜索/播放都跟着走 */
+  function renderPlatformBar() {
+    const accounts = NCM.accountList || [];
+    [platformBar, $('searchPlatformBar')].forEach((bar) => {
+      if (!bar) return;
+      bar.innerHTML = '';
+      (NCM.platformList || []).forEach((p) => {
+        // 「切换账号」模式：已经登录过的平台直接省略掉，让人只看到还能登的
+        if (bar === platformBar && switchAccountMode && accounts.some((a) => a.platform === p.id)) return;
+        const b = el('button', 'platform-chip' + (p.id === NCM.platform ? ' active' : ''));
+        b.style.setProperty('--pcolor', p.color || '#3b82f6');
+        b.dataset.pid = p.id;
+        b.innerHTML = '<i class="dot"></i>' + esc(p.short || p.name) + (p.available === false ? ' <span style="opacity:.6">未就绪</span>' : '');
+        b.title = (p.name || '') + (p.note ? ' · ' + p.note : '');
+        b.addEventListener('click', () => switchPlatform(p.id));
+        bar.appendChild(b);
+      });
+    });
+  }
+
+  async function switchPlatform(id) {
+    if (NCM.platform === id) return;
+    NCM.qr.stop();
+    NCM.platformQr.stop();
+    await NCM.setPlatform(id);
+    renderPlatformBar();
+    renderUserChip();
+    const pinfo = NCM.platformInfo(id) || {};
+    toast('已切到「' + (pinfo.name || id) + '」');
+    // 搜索页开着就用同一个关键词在新平台重搜一次，切平台立刻见效
+    if (languageOpen()) {
+      if (lastSearchKw) doSearch(lastSearchKw);
+      else searchResultsEl.innerHTML = '<div class="sr-empty">已切到' + esc(pinfo.name || id) + '，输入关键词搜索</div>';
+    }
+    if (loginModal.classList.contains('open')) startQr();
+  }
+
+  function languageOpen() {
+    const m = $('search-modal');
+    return m && m.classList.contains('open');
+  }
+
   function closeLogin() {
     loginModal.classList.remove('open');
     NCM.qr.stop();
+    NCM.platformQr.stop();
+    switchAccountMode = false;
+    renderPlatformBar();
   }
   function openLogin() {
     loginModal.classList.add('open');
+    renderPlatformBar();
     lmTabQr.click();
     startQr();
   }
-  $('qrRefresh').addEventListener('click', startQr);
+
+  /* ===== 多账号：切换账号 ===== */
+  let switchAccountMode = false;
+
+  async function loadAccounts() {
+    try {
+      const r = await fetch('/api/accounts');
+      const j = await r.json();
+      NCM.accountList = (j && j.accounts) || [];
+    } catch (e) {
+      NCM.accountList = [];
+    }
+    return NCM.accountList;
+  }
+
+  /** 把当前登录态存成一个账号快照（登录成功后调一次） */
+  async function snapshotAccount() {
+    try {
+      await fetch('/api/accounts/snapshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ platform: NCM.platform, profile: NCM.profile || null }),
+      });
+      await loadAccounts();
+      renderAccounts();
+    } catch (e) { /* 存不下不影响用 */ }
+  }
+
+  async function activateAccount(id) {
+    try {
+      const r = await fetch('/api/accounts/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || '切换失败');
+      toast('正在重启应用…');
+      // 凭据是启动时读进内存的，必须重启整套后端
+      if (window.mjmj && window.mjmj.restartApp) {
+        setTimeout(() => window.mjmj.restartApp(), 600);
+      } else {
+        setTimeout(() => location.reload(), 600);
+      }
+    } catch (e) {
+      toast('切换账号失败：' + (e.message || e));
+    }
+  }
+
+  function renderAccounts() {
+    const box = $('umAccounts');
+    if (!box) return;
+    const list = (NCM.accountList || []).filter((a) => !a.isActive);
+    if (!list.length) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="um-section">其他账号</div>';
+    list.forEach((a) => {
+      const row = el('button', 'um-account');
+      row.dataset.id = a.id;
+      const pinfo = NCM.platformInfo(a.platform) || {};
+      row.innerHTML = (a.avatarUrl ? '<img src="' + coverSrc(a.avatarUrl) + '" onerror="this.style.display=\'none\'">' : '') +
+        '<span class="um-acc-name">' + esc(a.nickname) + '</span>' +
+        '<span class="um-acc-plat">' + esc(pinfo.short || a.platform) + '</span>';
+      row.title = '切到这个账号（会重启应用）';
+      row.addEventListener('click', () => activateAccount(a.id));
+      box.appendChild(row);
+    });
+  }
+
+  function useCookieTabOnly() {
+    lmTabCookie.click();
+  }
+
+  /** 按当前平台起登录：网易云沿用原扫码，其它平台走统一接口 */
   function startQr() {
+    NCM.qr.stop();
+    NCM.platformQr.stop();
+    const info = NCM.platformInfo() || { id: NCM.platform };
+    const pid = NCM.platform || 'netease';
+    qrRefresh.style.display = '';
+    browserPane.style.display = 'none';
+    lmTabCookie.style.display = pid === 'netease' ? '' : 'none';
+    if (pid !== 'netease') lmTabQr.click();
+
+    if (pid === 'netease') {
+      qrImg.src = '';
+      qrStatus.innerText = '正在获取二维码…';
+      qrHint.innerText = '使用网易云音乐 App 扫一扫登录，登录态将缓存到本地';
+      NCM.qr.start((st) => {
+        if (st.stage === 'qr') {
+          qrImg.src = st.qrimg;
+          qrStatus.innerText = '请使用网易云音乐 App 扫码';
+        } else if (st.stage === 'wait') {
+          const map = { 801: '等待扫码…', 802: '已扫码，请在手机上确认' };
+          qrStatus.innerText = map[st.code] || '等待中…';
+        } else if (st.stage === 'expired') {
+          qrStatus.innerText = '二维码已过期，点击「刷新二维码」重试';
+        } else if (st.stage === 'timeout') {
+          qrStatus.innerText = '长时间未扫码，点击刷新或改用 Cookie 登录';
+        } else if (st.stage === 'blocked') {
+          qrStatus.innerText = '扫码通道被风控拦截，请改用 Cookie 登录';
+          toast('扫码受限：网易云拦截了本次扫码，建议粘贴 Cookie 登录');
+          useCookieTabOnly();
+        } else if (st.stage === 'authorized') {
+          qrStatus.innerText = '登录成功，正在同步…';
+        } else if (st.stage === 'success') {
+          qrStatus.innerText = '登录成功 ✓';
+          toast('登录成功：' + (NCM.profile ? NCM.profile.nickname : ''));
+          closeLogin();
+          afterLogin();
+        } else if (st.stage === 'error') {
+          qrStatus.innerText = st.message || '登录失败';
+        }
+      });
+      return;
+    }
+
+    if (!info || info.login === null) {
+      qrImg.src = '';
+      qrStatus.innerText = (info && info.id === 'ytmusic') ? '这个平台免登录，直接搜索播放即可' : '这个平台不需要登录';
+      qrHint.innerText = (info && info.note) || '';
+      qrRefresh.style.display = 'none';
+      return;
+    }
+
     qrImg.src = '';
     qrStatus.innerText = '正在获取二维码…';
-    NCM.qr.start((st) => {
+    qrHint.innerText = (info.login && info.login.hint) || (info.note || '');
+    if (info.login && info.login.kind === 'browser') {
+      // 浏览器授权类平台（Spotify）：不画二维码，改成按钮
+      qrImg.removeAttribute('src');
+      browserPane.style.display = '';
+      qrRefresh.style.display = 'none';
+      qrStatus.innerText = '点下面的按钮用浏览器授权';
+      return;
+    }
+    NCM.platformQr.start(pid, (st) => {
       if (st.stage === 'qr') {
         qrImg.src = st.qrimg;
-        qrStatus.innerText = '请使用网易云音乐 App 扫码';
+        qrStatus.innerText = '请使用 ' + (info.login && info.login.title || info.name) + ' App 扫码';
       } else if (st.stage === 'wait') {
-        const map = { 801: '等待扫码…', 802: '已扫码，请在手机上确认' };
-        qrStatus.innerText = map[st.code] || '等待中…';
+        const map = { scanned: '已扫码，请在手机上确认' };
+        qrStatus.innerText = map[st.state] || '等待扫码…';
       } else if (st.stage === 'expired') {
         qrStatus.innerText = '二维码已过期，点击「刷新二维码」重试';
       } else if (st.stage === 'timeout') {
-        qrStatus.innerText = '长时间未扫码，点击刷新或改用 Cookie 登录';
-      } else if (st.stage === 'blocked') {
-        qrStatus.innerText = '扫码通道被风控拦截，请改用 Cookie 登录';
-        toast('扫码受限：网易云拦截了本次扫码，建议粘贴 Cookie 登录');
-        lmTabCookie.click();
+        qrStatus.innerText = '长时间未扫码，点「刷新二维码」重试';
       } else if (st.stage === 'authorized') {
         qrStatus.innerText = '登录成功，正在同步…';
       } else if (st.stage === 'success') {
@@ -1458,6 +1730,32 @@
       }
     });
   }
+  qrRefresh.addEventListener('click', startQr);
+
+  $('browserAuth').addEventListener('click', async () => {
+    const pid = NCM.platform;
+    try {
+      const r = await fetch('/api/platform/' + pid + '/login/start', { method: 'POST' });
+      const j = await r.json();
+      if (!j.ok || !j.url) throw new Error(j.error || '拿不到授权地址');
+      if (window.mjmj && window.mjmj.openExternal) window.mjmj.openExternal(j.url);
+      else window.open(j.url, '_blank');
+      qrStatus.innerText = '已在浏览器打开授权页，完成后回到这里';
+      NCM.platformQr.timer = setInterval(async () => {
+        const ok = await NCM.refreshProfile();
+        if (ok) {
+          clearInterval(NCM.platformQr.timer);
+          NCM.platformQr.timer = null;
+          qrStatus.innerText = '登录成功 ✓';
+          toast('登录成功：' + (NCM.profile ? NCM.profile.nickname : ''));
+          closeLogin();
+          afterLogin();
+        }
+      }, 3000);
+    } catch (e) {
+      qrStatus.innerText = e.message || '授权失败';
+    }
+  });
   $('cookiePaste').addEventListener('click', async () => {
     let text = '';
     try {
@@ -1482,37 +1780,70 @@
 
   function afterLogin() {
     renderUserChip();
+    // 登录成功后把这个账号存进账号本，之后才能在「切换账号」里点回来
+    snapshotAccount();
+    renderAccounts();
     if (plistPanel.classList.contains('open')) renderPlaylistList();
   }
 
   function renderUserChip() {
+    const pinfo = NCM.platformInfo() || {};
+    const pname = pinfo.short || pinfo.name || '';
     if (NCM.profile) {
-      userChip.title = NCM.profile.nickname || '网易云用户';
+      userChip.title = (NCM.profile.nickname || '已登录') + (pname ? ' · ' + pname : '');
       userChip.innerHTML = NCM.profile.avatarUrl
         ? `<img src="${NCM.profile.avatarUrl}" onerror="this.style.display='none'"><span>${esc(NCM.profile.nickname)}</span>`
         : `<span>${esc(NCM.profile.nickname)}</span>`;
     } else {
-      userChip.title = '登录';
-      userChip.innerHTML = '登录';
+      userChip.title = '登录 / 切换平台' + (pname ? '（当前：' + pname + '）' : '');
+      userChip.innerHTML = pname ? esc(pname) : '登录';
     }
   }
-  userChip.addEventListener('click', () => {
+  userChip.addEventListener('click', async () => {
     if (NCM.profile) {
       const open = userMenu.classList.toggle('open');
       if (open) {
         $('umAvatar').src = NCM.profile.avatarUrl || '';
-        $('umName').innerText = NCM.profile.nickname;
+        const pinfo = NCM.platformInfo() || {};
+        $('umName').innerText = NCM.profile.nickname + (pinfo.short ? ' · ' + pinfo.short : '');
       }
     } else {
+      await NCM.refreshProfile().catch(() => {});
+      renderUserChip();
+      if (NCM.profile) return;
       openLogin();
     }
   });
   $('umLogout').addEventListener('click', async () => {
     userMenu.classList.remove('open');
-    await NCM.logout();
+    const pid = NCM.platform || 'netease';
+    if (pid === 'netease') {
+      await NCM.logout();
+    } else {
+      try { await fetch('/api/platform/' + pid + '/logout', { method: 'POST' }); } catch (e) {}
+    }
+    await NCM.refreshProfile().catch(() => {});
+    await loadAccounts();
     renderUserChip();
+    renderPlatformBar();
+    renderAccounts();
     toast('已退出登录');
     if (plistPanel.classList.contains('open')) renderPlaylistList();
+  });
+
+  // 切换账号：保留当前账号，弹出登录窗，已登录的平台在弹窗里省略
+  $('umSwitch').addEventListener('click', async () => {
+    userMenu.classList.remove('open');
+    await loadAccounts();
+    switchAccountMode = true;
+    loginModal.classList.add('open');
+    renderPlatformBar();
+    // 默认落在第一个「还没登录过」的平台上
+    const logged = new Set((NCM.accountList || []).map((a) => a.platform));
+    const free = (NCM.platformList || []).find((p) => !logged.has(p.id) && (p.login || p.id === 'netease'));
+    if (free) await switchPlatform(free.id);
+    else startQr();
+    toast('登录另一个账号，当前账号会保留');
   });
   window.addEventListener('pointerdown', (e) => {
     if (!e.target.closest('#user-menu') && !e.target.closest('#userChip') && e.target.id !== 'userChip') {
@@ -1549,13 +1880,24 @@
   /* ===== 启动 ===== */
   (async function boot() {
     applyBgMode();
+    await NCM.loadPlatforms();
+    await loadAccounts();
+    renderPlatformBar();
     renderUserChip();
-    const ok = await NCM.restore();
-    if (ok) {
-      toast('欢迎回来，' + (NCM.profile ? NCM.profile.nickname : ''));
-      afterLogin();
+    renderAccounts();
+    // 网易云沿用原来的登录态，其它平台各自恢复自己的会话
+    if ((NCM.platform || 'netease') === 'netease') {
+      const ok = await NCM.restore();
+      if (ok) {
+        toast('欢迎回来，' + (NCM.profile ? NCM.profile.nickname : ''));
+        afterLogin();
+      } else {
+        await NCM.refreshProfile().catch(() => {});
+        renderUserChip();
+      }
     } else {
-      setTimeout(openLogin, 400);
+      await NCM.refreshProfile().catch(() => {});
+      renderUserChip();
     }
   })();
 })();

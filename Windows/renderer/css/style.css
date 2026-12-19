@@ -432,6 +432,39 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.25); }
 .modal-actions { display: flex; gap: 10px; }
 .modal-actions .save-btn { flex: 1; }
 
+/* ===== 音质选择（设置面板） ===== */
+.quality-picker { display: flex; gap: 8px; }
+.q-btn {
+  flex: 1; appearance: none; cursor: pointer; padding: 8px 0;
+  border-radius: 10px; border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.7);
+  font-size: 12.5px; font-weight: 600; font-family: inherit; transition: all 0.18s;
+}
+.q-btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+.q-btn.active {
+  background: linear-gradient(135deg, rgba(59,130,246,0.7), rgba(139,92,246,0.7));
+  border-color: transparent; color: #fff;
+}
+
+/* ===== 多平台切换（登录弹窗内） ===== */
+.platform-bar { display: flex; flex-wrap: wrap; gap: 7px; padding: 2px 0 14px; }
+.platform-chip {
+  appearance: none; border: 1px solid rgba(255,255,255,0.14); cursor: pointer;
+  background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.72);
+  border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 6px; transition: all 0.18s;
+}
+.platform-chip:hover { background: rgba(255,255,255,0.12); color: #fff; }
+.platform-chip.active { color: #fff; border-color: transparent; }
+.platform-chip .dot {
+  width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; background: var(--pcolor, #888);
+}
+.platform-chip.active { background: linear-gradient(135deg, var(--pcolor, #3b82f6), rgba(139,92,246,0.85)); }
+.platform-chip .ok { color: #86efac; font-size: 11px; }
+/* 搜索弹窗里的平台条：紧贴搜索框下方，别吃光高度 */
+#searchPlatformBar { padding: 10px 0 8px; }
+#searchPlatformBar .platform-chip { padding: 5px 10px; font-size: 11.5px; }
+
 /* ===== 使用指南（思索） ===== */
 .help-card { width: 560px; max-width: calc(100vw - 60px); padding-bottom: 18px; }
 .help-title { font-size: 16px; font-weight: 800; letter-spacing: 1px; }
@@ -471,6 +504,25 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.25); }
   font-size: 13px; font-weight: 600; transition: all 0.2s;
 }
 #umLogout:hover { background: rgba(225,29,72,0.3); color: #fff; }
+#umSwitch {
+  width: 100%; appearance: none; border: none; cursor: pointer; margin-top: 4px;
+  padding: 10px; border-radius: 10px; background: rgba(59,130,246,0.16); color: #93c5fd;
+  font-size: 13px; font-weight: 600; transition: all 0.2s; font-family: inherit;
+}
+#umSwitch:hover { background: rgba(59,130,246,0.32); color: #fff; }
+
+/* 其他账号列表 */
+.um-accounts { margin-top: 6px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 6px; }
+.um-section { font-size: 11px; color: rgba(255,255,255,0.4); padding: 4px 12px 6px; }
+.um-account {
+  width: 100%; appearance: none; border: none; cursor: pointer; font-family: inherit;
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px;
+  background: transparent; color: #e6edf3; font-size: 12.5px; text-align: left; transition: all 0.16s;
+}
+.um-account:hover { background: rgba(255,255,255,0.1); }
+.um-account img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: 0 0 auto; }
+.um-acc-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.um-acc-plat { font-size: 10.5px; color: rgba(255,255,255,0.4); flex: 0 0 auto; }
 
 /* ===== Toast / 拖放 ===== */
 #toast {
@@ -2237,6 +2289,15 @@ body[data-space="1"] canvas#c { opacity: 0; pointer-events: none; }
   will-change: transform;
 }
 
+/* 形态（PV 舞台）也要跟着节奏推拉：
+   形态模式下 #bg-layer / #c / #lyric-gl 全部退场，画面只剩 #lyric-pv，
+   不消费 --zoom-scale 的话「画面节奏推拉」在形态里就是关的。 */
+#lyric-pv {
+  transform: scale(max(1, var(--zoom-scale, 1)));
+  transform-origin: center center;
+  will-change: transform;
+}
+
 
 /* 隐现兜底：手机没有 webgl2 / 着色器编译失败时，用同一套封面调色板铺一层柔光渐变，
    至少颜色跟场景一致，而不是一片黑 */
@@ -2245,3 +2306,158 @@ body[data-space="1"] canvas#c { opacity: 0; pointer-events: none; }
   filter: blur(52px) saturate(1.15);
   will-change: filter;
 }
+
+/* ============================================================
+   PV 歌词舞台（lyricpv.js）
+   ============================================================ */
+#lyric-pv {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 6;
+  display: none;
+  pointer-events: none;
+}
+body[data-lyric-style^="pv"] #lyric-pv { display: block; }
+body[data-lyric-style^="pv"] #lyric-stage { display: none !important; }
+body[data-lyric-style^="pv"] #lyric-gl { display: none !important; }
+
+/* 选中形态后背景整组退场，只剩 PV 舞台 */
+#bg-layer, #folia-bg, #latent-bg, #mr-canvas-wrap, #rhythm-overlay, #c {
+  transition: opacity 0.45s ease;
+}
+body.pv-mode #bg-layer,
+body.pv-mode #folia-bg,
+body.pv-mode #latent-bg,
+body.pv-mode #mr-canvas-wrap,
+body.pv-mode #rhythm-overlay,
+body.pv-mode #c {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.pv-tab-hint {
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: rgba(255, 255, 255, 0.45);
+  padding: 2px 2px 10px;
+}
+.pv-card { min-height: 78px; }
+
+/* ============================================================
+   灵动岛 · 新歌词随心配
+   ============================================================ */
+.pv-tune {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+.pv-tune-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.pv-tune-head b {
+  font-size: 13.5px;
+  letter-spacing: 0.4px;
+  color: #fff;
+}
+.pv-tune-head span {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.42);
+}
+.pv-kicker {
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: rgba(147, 197, 253, 0.6);
+  margin: 8px 2px 7px;
+}
+.pv-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.pv-preset {
+  position: relative;
+  height: 40px;
+  padding: 0;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  overflow: hidden;
+  transition: all 0.18s;
+}
+.pv-preset span {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  padding: 4px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fff;
+  text-align: left;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
+}
+.pv-preset:hover { transform: translateY(-1px); }
+.pv-preset.active {
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45), 0 0 16px rgba(255, 255, 255, 0.22);
+}
+.pv-swatches { display: grid; gap: 6px; }
+.pv-swatch {
+  display: grid;
+  grid-template-columns: 1fr 30px 76px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 9px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  transition: background 0.18s;
+}
+.pv-swatch:hover { background: rgba(255, 255, 255, 0.08); }
+.pv-name { font-size: 12px; color: rgba(255, 255, 255, 0.72); }
+.pv-color {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow: hidden;
+}
+.pv-color::-webkit-color-swatch-wrapper { padding: 0; }
+.pv-color::-webkit-color-swatch {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 8px;
+}
+.pv-hex {
+  font-size: 10.5px;
+  letter-spacing: 0.7px;
+  color: rgba(255, 255, 255, 0.42);
+  text-align: right;
+}
+.pv-tune-actions { display: flex; gap: 8px; margin-top: 10px; }
+.pv-mini {
+  flex: 1;
+  appearance: none;
+  cursor: pointer;
+  padding: 8px 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  transition: all 0.18s;
+}
+.pv-mini:hover { background: rgba(255, 255, 255, 0.13); color: #fff; }
+#pvTuneHint[data-flash="1"] { color: rgba(147, 197, 253, 0.95); }

@@ -1,5 +1,23 @@
-// MJMJ Electron 主进程
+﻿// MJMJ Electron 主进程
 const { app, BrowserWindow, ipcMain, clipboard, screen, desktopCapturer, session } = require('electron');
+
+// 控制台管道可能随时断开（从终端启动后关掉终端、被其他程序重定向后读取端退出等）。
+// 那时任何一次 console.log 都会抛 EPIPE 并直接打死主进程，用户看到的就是「莫名弹一个
+// A JavaScript error occurred in the main process」。这里把三个标准流的 error 按住，
+// 写不出去就丢掉一行日志，绝不让它升级成崩溃。
+[process.stdout, process.stderr].forEach((stream) => {
+  if (!stream || typeof stream.on !== 'function') return;
+  stream.on('error', (err) => {
+    if (err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED')) return;
+  });
+});
+
+// 双保险：万一 EPIPE 还是以未捕获异常的形式冒上来，也不许它关掉整个播放器
+process.on('uncaughtException', (err) => {
+  if (err && (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED')) return;
+  try { console.error('[MJMJ] 未捕获异常：', err); } catch (e) {}
+});
+
 
 // 只给网易云音源域名补 CORS 头：渲染层需要 fetch 整条音源到本地解码出频谱包络，
 // 不改任何接口，也不改变播放路径（播放仍是 CDN 直链）。
@@ -81,6 +99,27 @@ ipcMain.handle('win:fullscreen', () => {
   return syncFsState();
 });
 ipcMain.handle('win:isFullscreen', () => !!(win && (win.isFullScreen() || win.isMaximized() || manualFullscreen)));
+ipcMain.handle('app:restart', () => {
+  // 切换账号后必须重启：各平台的后端在启动时把凭据读进内存了
+  try {
+    app.relaunch();
+    app.exit(0);
+    return true;
+  } catch (e) {
+    console.error('[MJMJ] restart failed', e);
+    return false;
+  }
+});
+// 只允许开 http(s)：注意不要用它开本地文件
+ipcMain.handle('shell:openExternal', (e, url) => {
+  try {
+    if (!/^https?:\/\//i.test(String(url || ''))) return false;
+    require('electron').shell.openExternal(String(url));
+    return true;
+  } catch (err) {
+    return false;
+  }
+});
 ipcMain.handle('clipboard:read', () => clipboard.readText());
 // 桌面截屏：供「透出桌面」模式下玻璃折射真实桌面内容（静态快照，周期刷新）
 ipcMain.handle('desktop:capture', async () => {
@@ -100,12 +139,14 @@ ipcMain.handle('desktop:capture', async () => {
   }
 });
 
+
 async function createWindow() {
   const { url } = await ncmServer.start({
     mainPort: MAIN_PORT,
     dataDir: app.getPath('userData'),
     rendererDir: path.join(__dirname, 'renderer'),
   });
+
 
   win = new BrowserWindow({
     width: 1280,
@@ -181,6 +222,32 @@ function startControlServer() {
         + " return { found: true, src: String(a.currentSrc || a.src).slice(0, 140),"
         + " cur: Math.round(a.currentTime * 100) / 100, dur: Math.round((a.duration || 0) * 100) / 100,"
         + " paused: a.paused, ready: a.readyState, err: a.error ? a.error.code : 0 }; })()";
+      win.webContents.executeJavaScript(probe)
+        .then((v) => json(200, Object.assign({ ok: true }, v)))
+        .catch((e) => json(500, { ok: false, error: String((e && e.message) || e) }));
+      return;
+    }
+    // 只读界面探针：报告几个关键 UI 状态，不执行任意脚本、不接受任何参数
+    if (req.method === 'GET' && req.url === '/cli/ui') {
+      if (!win || win.isDestroyed()) { json(503, { ok: false, error: '窗口未就绪' }); return; }
+      const probe = "(() => {"
+        + " const q = (s) => document.querySelector(s);"
+        + " const chips = (s) => Array.from(document.querySelectorAll(s)).map((x) => x.dataset.pid);"
+        + " const box = (s) => { const el = q(s); if (!el) return null; const r = el.getBoundingClientRect();"
+        + "  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; };"
+        + " return {"
+        + "  platform: (window.NCM && NCM.platform) || '',"
+        + "  platformList: (window.NCM && (NCM.platformList || []).map((p) => p.id)) || [],"
+        + "  profile: (window.NCM && NCM.profile && NCM.profile.nickname) || '',"
+        + "  searchOpen: Boolean(q('#search-modal') && q('#search-modal').classList.contains('open')),"
+        + "  loginOpen: Boolean(q('#login-modal') && q('#login-modal').classList.contains('open')),"
+        + "  searchBarChips: chips('#searchPlatformBar .platform-chip'),"
+        + "  loginBarChips: chips('#platformBar .platform-chip'),"
+        + "  searchResults: (q('#searchResults') && q('#searchResults').children.length) || 0,"
+        + "  userChip: (q('#userChip') && q('#userChip').textContent.trim()) || '',"
+        + "  at: { user: box('#userChip'), search: box('#searchBtn'), plist: box('#plistBtn'),"
+        + "        fav: box('#favBtn'), like: box('#likeBtn') }"
+        + " }; })()";
       win.webContents.executeJavaScript(probe)
         .then((v) => json(200, Object.assign({ ok: true }, v)))
         .catch((e) => json(500, { ok: false, error: String((e && e.message) || e) }));

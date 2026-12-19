@@ -26,7 +26,22 @@
       "renderer/**/*",
       "assets/icon/**/*",
       "assets/default-bg.png",
-      "package.json"
+      "package.json",
+      "node_modules/kugoumusicapi/**/*",
+      "node_modules/qishui-music-api/**/*",
+      "node_modules/bodian-music-api/**/*",
+      "node_modules/youtubei.js/**/*",
+      "!node_modules/youtubei.js/bundle/**",
+      "node_modules/@bufbuild/**/*",
+      "node_modules/meriyah/**/*",
+      "node_modules/fflate/**/*",
+      "node_modules/pako/**/*",
+      "node_modules/big-integer/**/*",
+      "node_modules/crypto-js/**/*",
+      "node_modules/node-forge/**/*",
+      "node_modules/safe-decode-uri-component/**/*",
+      "node_modules/decode-uri-component/**/*",
+      "node_modules/dotenv/**/*"
     ],
     "win": {
       "icon": "assets/icon/mjmj.ico",
@@ -75,7 +90,11 @@
   "dependencies": {
     "express": "^5.3.0",
     "NeteaseCloudMusicApi": "^4.32.0",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "kugoumusicapi": "^1.6.0",
+    "qishui-music-api": "^0.2.2",
+    "bodian-music-api": "^0.1.2",
+    "youtubei.js": "^18.1.0"
   },
   "devDependencies": {
     "electron": "^45.2.2",

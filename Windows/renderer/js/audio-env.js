@@ -83,9 +83,9 @@
         return r.arrayBuffer();
       });
     }
-    // 直链被拦（CORS/防盗链）时退回本机同源代理取一次数据——只用于分析，播放仍是直链
-    grab(url).catch(function () {
-      return grab('/proxy?url=' + encodeURIComponent(url));
+    // 直链被拦（CORS/防盗链）时退回本机同源代理取一次数据——只用于分析，播放走同一条代理
+    grab('/proxy?url=' + encodeURIComponent(url)).catch(function () {
+      return grab(url);
     })
       .then(function (buf) {
         var ac = new Aec();
