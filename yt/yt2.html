@@ -1,0 +1,1898 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>液态玻璃 · 下拉菜单</title>
+<style>
+  /* ===== 基础 ===== */
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: #08090d;
+    overflow: hidden;
+    color: #eef1f6;
+  }
+  body {
+    font-family: "PingFang SC", "HarmonyOS Sans SC", "Source Han Sans SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #gl {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+
+  /* ===== CSS 毛玻璃层：叠在 WebGL 之上，只负责模糊 ===== */
+  #frost {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    border-radius: 0;
+    pointer-events: none;
+    will-change: backdrop-filter;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    /* 模糊量每帧在变，加一条短过渡把 0.5px 的量化步进抹平，收尾不会咯一下 */
+    transition:
+      -webkit-backdrop-filter 160ms linear,
+      backdrop-filter 160ms linear,
+      opacity 260ms ease,
+      filter 200ms linear;
+  }
+
+  /* ===== 玻璃面板上方的文字层 ===== */
+  #menu {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+    will-change: width, height, border-radius;
+  }
+  #menu .list {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 14px;
+  }
+  #menu .row {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    height: 62px;
+    flex: 0 0 62px;
+    padding: 0 14px;
+    border-radius: 18px;
+    font-size: 15.5px;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    color: #f4f7fb;
+    text-shadow: 0 1px 3px rgba(4, 6, 10, 0.5);
+  }
+  #menu .ic {
+    width: 19px;
+    height: 19px;
+    flex: 0 0 19px;
+    opacity: 0.82;
+  }
+
+  /* ===== 顶部标记 ===== */
+  .mark {
+    position: fixed;
+    left: 22px;
+    top: 24px;
+    font-size: 10.5px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: rgba(238, 241, 246, 0.5);
+    pointer-events: none;
+  }
+
+  /* ===== 底部控制条 ===== */
+  #hud {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 0 20px calc(22px + env(safe-area-inset-bottom));
+    pointer-events: none;
+  }
+  .hint {
+    margin: 0;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    color: rgba(238, 241, 246, 0.42);
+  }
+  .chips {
+    display: flex;
+    gap: 4px;
+    padding: 5px;
+    border-radius: 999px;
+    /* 底色交给 WebGL 那层液态玻璃，这里只留极淡的一层和描边 */
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    pointer-events: auto;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 15px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: rgba(238, 241, 246, 0.66);
+    font: inherit;
+    font-size: 13px;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+  .chip:hover { color: #fff; background: rgba(255, 255, 255, 0.07); }
+  .chip.is-on { color: #fff; background: rgba(255, 255, 255, 0.15); }
+  .chip:focus-visible { outline: 2px solid rgba(160, 200, 255, 0.9); outline-offset: 2px; }
+  .chip input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+  .slow {
+    flex: 0 0 auto;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(238, 241, 246, 0.72);
+    font: inherit;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .slow.is-on {
+    color: #0b1016;
+    background: rgba(202, 226, 255, 0.92);
+    border-color: rgba(202, 226, 255, 0.92);
+  }
+
+  .hudToggle {
+    pointer-events: auto;
+    margin-bottom: 2px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(238, 241, 246, 0.65);
+    font: inherit;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #rows {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    max-height: 420px;
+    opacity: 1;
+    overflow: hidden;
+    transition: max-height 320ms cubic-bezier(0.22, 0.9, 0.3, 1), opacity 220ms linear;
+  }
+  #hud.is-min #rows {
+    max-height: 0;
+    opacity: 0;
+  }
+
+  /* ===== 模糊滑块 ===== */
+  .blurbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: min(340px, 100%);
+    padding: 6px 16px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    pointer-events: auto;
+  }
+  .blurbar .name {
+    flex: 0 0 auto;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    color: rgba(238, 241, 246, 0.55);
+  }
+  .blurbar .num {
+    flex: 0 0 auto;
+    width: 46px;
+    text-align: right;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: rgba(238, 241, 246, 0.78);
+  }
+  .range {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 30px;
+    margin: 0;
+    background: transparent;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+  }
+  .range:focus-visible { outline: 2px solid rgba(160, 200, 255, 0.9); outline-offset: 4px; border-radius: 999px; }
+  .range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.14));
+  }
+  .range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -7px;
+    border: 0;
+    border-radius: 50%;
+    background: #f7fafe;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+  }
+  .range::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.32);
+  }
+  .range::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 50%;
+    background: #f7fafe;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  }
+
+  .nogl {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 32px;
+    text-align: center;
+    font-size: 14px;
+    line-height: 1.7;
+    color: rgba(238, 241, 246, 0.72);
+  }
+
+  @media (max-width: 420px) {
+    .chip { padding: 0 12px; font-size: 12.5px; }
+    #menu .row { font-size: 15px; }
+    .blurbar { padding: 6px 13px; gap: 8px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="frost" aria-hidden="true"></div>
+
+<div id="menu" aria-hidden="true">
+  <div class="list" id="list">
+    <div class="row">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v12M6 12h12"/></svg>
+      新建对话
+    </div>
+    <div class="row">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M12 4L7.5 8.5M12 4l4.5 4.5M5 19h14"/></svg>
+      上传文件
+    </div>
+    <div class="row">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5V7a1 1 0 0 1 1-1h4l2 2.5h8a1 1 0 0 1 1 1V17a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8.5z"/></svg>
+      我的空间
+    </div>
+    <div class="row">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h9M19 8h1M4 16h5M13 16h7"/><circle cx="16" cy="8" r="2.2"/><circle cx="11" cy="16" r="2.2"/></svg>
+      外观与动效
+    </div>
+    <div class="row">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M18 6l-1.4 1.4M7.4 16.6L6 18"/></svg>
+      设置
+    </div>
+  </div>
+</div>
+
+<div class="mark">Liquid Glass</div>
+
+<div id="hud">
+  <button type="button" class="hudToggle" id="hudToggle" aria-expanded="true">参数 ▾</button>
+  <p class="hint">下拉展开 · 上推收回 · 点一下也能开合</p>
+  <div id="rows">
+  <div class="blurbar">
+    <span class="name" id="progName">进度</span>
+    <input id="prog" class="range" type="range" min="0" max="676" step="1" value="676" aria-labelledby="progName">
+    <span class="num" id="msNum">0ms</span>
+    <button type="button" class="slow" id="slow">0.25×</button>
+  </div>
+  <div class="blurbar">
+    <span class="name" id="blurName">模糊</span>
+    <input id="blur" class="range" type="range" min="0" max="30" step="0.5" value="8" aria-labelledby="blurName">
+    <span class="num" id="blurNum">8.0px</span>
+  </div>
+  <div class="blurbar">
+    <span class="name" id="radName">圆角</span>
+    <input id="radius" class="range" type="range" min="12" max="90" step="1" value="50" aria-labelledby="radName">
+    <span class="num" id="radNum">50px</span>
+  </div>
+  <div class="blurbar">
+    <span class="name" id="ballName">球位</span>
+    <input id="ball" class="range" type="range" min="0" max="1" step="0.01" value="0.5" aria-labelledby="ballName">
+    <span class="num" id="ballNum">居中</span>
+  </div>
+  <div class="blurbar">
+    <span class="name" id="sizeName">大小</span>
+    <input id="size" class="range" type="range" min="0.55" max="1" step="0.01" value="1" aria-labelledby="sizeName">
+    <span class="num" id="sizeNum">100%</span>
+  </div>
+  </div>
+  <div class="chips" role="group" aria-label="切换背景">
+    <button type="button" class="chip is-on" data-mode="0">光谱</button>
+    <button type="button" class="chip" data-mode="1">网格</button>
+    <button type="button" class="chip" data-mode="2">排版</button>
+    <label class="chip" data-mode="3">自选图片<input id="file" type="file" accept="image/*"></label>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* =========================================================
+     0. WebGL 上下文
+     ========================================================= */
+  var canvas = document.getElementById('gl');
+  var menuEl = document.getElementById('menu');
+  var listEl = document.getElementById('list');
+  var frostEl = document.getElementById('frost');
+
+  var attrs = {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    premultipliedAlpha: false,
+    preserveDrawingBuffer: false,
+    powerPreference: 'high-performance'
+  };
+
+  var gl = canvas.getContext('webgl2', attrs) ||
+           canvas.getContext('webgl', attrs) ||
+           canvas.getContext('experimental-webgl', attrs);
+
+  if (!gl) {
+    var tip = document.createElement('div');
+    tip.className = 'nogl';
+    tip.textContent = '当前浏览器没有启用 WebGL，这个玻璃效果需要它才能跑起来。';
+    document.body.appendChild(tip);
+    return;
+  }
+
+  /* =========================================================
+     1. 着色器
+     ========================================================= */
+
+  var VERT = [
+    'attribute vec2 aPos;',
+    'varying vec2 vUv;',
+    'void main(){',
+    '  vUv = aPos * 0.5 + 0.5;',
+    '  gl_Position = vec4(aPos, 0.0, 1.0);',
+    '}'
+  ].join('\n');
+
+  /* ---- 第一趟：把背景画进 FBO ---- */
+  var BG_FRAG = [
+    '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+    'precision highp float;',
+    '#else',
+    'precision mediump float;',
+    '#endif',
+    'varying vec2 vUv;',
+    'uniform vec2 uRes;',
+    'uniform float uMode;',
+    'uniform float uTime;',
+    'uniform sampler2D uPhoto;',
+    'uniform float uHasPhoto;',
+    'uniform float uAspect;',
+    'uniform vec2 uDrift;',
+
+    'float hash21(vec2 p){',
+    '  p = fract(p * vec2(127.1, 311.7));',
+    '  p += dot(p, p + 19.19);',
+    '  return fract(p.x * p.y);',
+    '}',
+
+    // 分光色：玫瑰 / 琥珀 / 青 / 钴蓝
+    'vec3 spectral(float t){',
+    '  vec3 a = vec3(0.99, 0.28, 0.40);',
+    '  vec3 b = vec3(1.00, 0.66, 0.22);',
+    '  vec3 c = vec3(0.16, 0.84, 0.74);',
+    '  vec3 d = vec3(0.26, 0.46, 1.00);',
+    '  t = fract(t) * 4.0;',
+    '  if(t < 1.0) return mix(a, b, smoothstep(0.0, 1.0, t));',
+    '  if(t < 2.0) return mix(b, c, smoothstep(0.0, 1.0, t - 1.0));',
+    '  if(t < 3.0) return mix(c, d, smoothstep(0.0, 1.0, t - 2.0));',
+    '  return mix(d, a, smoothstep(0.0, 1.0, t - 3.0));',
+    '}',
+
+    'vec3 modeField(vec2 g){',
+    '  vec3 col = vec3(0.028, 0.032, 0.044);',
+    '  col += vec3(0.14, 0.18, 0.28) * smoothstep(0.0, 1.0, g.y) * 0.6;',
+    '  vec2 p1 = g - vec2(0.20, 0.80);',
+    '  vec2 p2 = g - vec2(0.86, 0.28);',
+    '  vec2 p3 = g - vec2(0.60, 0.94);',
+    '  vec2 p4 = g - vec2(0.06, 0.14);',
+    '  col += spectral(0.02) * 0.62 * exp(-dot(p1, p1) * 8.0);',
+    '  col += spectral(0.34) * 0.54 * exp(-dot(p2, p2) * 9.0);',
+    '  col += spectral(0.56) * 0.42 * exp(-dot(p3, p3) * 13.0);',
+    '  col += spectral(0.80) * 0.40 * exp(-dot(p4, p4) * 15.0);',
+    '  return col;',
+    '}',
+
+    'vec3 modeGrid(vec2 g){',
+    '  vec2 uv = g * vec2(uRes.x / uRes.y, 1.0);',
+    '  vec3 col = vec3(0.050, 0.056, 0.070);',
+    '  vec2 id = floor(uv * 7.0);',
+    '  float h = hash21(id);',
+    '  if(h > 0.84){',
+    '    col = mix(col, spectral(h * 0.73) * 0.66, 0.75);',
+    '  }',
+    '  vec2 c1 = fract(uv * 28.0);',
+    '  vec2 e1 = min(c1, 1.0 - c1);',
+    '  float l1 = 1.0 - smoothstep(0.0, 0.035, min(e1.x, e1.y));',
+    '  col = mix(col, vec3(0.30, 0.34, 0.42), l1 * 0.42);',
+    '  vec2 c2 = fract(uv * 7.0);',
+    '  vec2 e2 = min(c2, 1.0 - c2);',
+    '  float l2 = 1.0 - smoothstep(0.0, 0.010, min(e2.x, e2.y));',
+    '  col = mix(col, vec3(0.52, 0.58, 0.70), l2 * 0.55);',
+    '  return col;',
+    '}',
+
+    'vec3 modeType(vec2 g){',
+    '  vec3 col = vec3(0.040, 0.044, 0.055);',
+    '  float rows = 30.0;',
+    '  float y = g.y * rows;',
+    '  float id = floor(y);',
+    '  float fy = fract(y);',
+    '  float hi = step(rows - 4.0, id);',
+    '  float start = 0.07 + 0.07 * hash21(vec2(id, 8.1));',
+    '  float len = 0.34 + 0.58 * hash21(vec2(id, 1.3));',
+    '  float t0 = mix(0.30, 0.24, hi);',
+    '  float t1 = mix(0.56, 0.66, hi);',
+    '  float bar = step(t0, fy) * step(fy, t1);',
+    '  float inx = step(start, g.x) * step(g.x, start + len);',
+    '  float brk = step(0.10, fract(id * 0.173 + 0.31));',
+    '  vec3 ink = mix(vec3(0.26, 0.30, 0.38), vec3(0.62, 0.68, 0.80), hi);',
+    '  col = mix(col, ink, bar * inx * brk * 0.92);',
+    '  return col;',
+    '}',
+
+    'void main(){',
+    '  vec2 g = vUv + uDrift;',
+    '  vec3 col;',
+    '  if(uMode < 0.5) col = modeField(g);',
+    '  else if(uMode < 1.5) col = modeGrid(g);',
+    '  else if(uMode < 2.5) col = modeType(g);',
+    '  else col = modeField(g);',
+
+    '  if(uMode > 2.5){',
+    '    if(uHasPhoto > 0.5){',
+    '      vec2 suv = vUv - 0.5;',
+    '      float sa = uRes.x / max(uRes.y, 1.0);',
+    '      if(sa > uAspect) suv.y *= uAspect / sa;',
+    '      else suv.x *= sa / uAspect;',
+    '      suv += 0.5;',
+    '      col = texture2D(uPhoto, suv).rgb;',
+    '    } else {',
+    '      col = modeField(g);',   // 没图时退回光谱，绝不黑屏
+    '    }',
+    '  }',
+
+    '  col += (hash21(vUv * uRes) - 0.5) * 0.014;',
+    '  vec2 vg = (vUv - 0.5) * vec2(uRes.x / max(uRes.y, 1.0), 1.0);',
+    '  col *= 1.0 - 0.34 * smoothstep(0.34, 1.15, length(vg));',
+    '  gl_FragColor = vec4(col, 1.0);',
+    '}'
+  ].join('\n');
+
+  /* ---- 第二趟：玻璃本体 ---- */
+  var GLASS_FRAG = [
+    '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+    'precision highp float;',
+    '#else',
+    'precision mediump float;',
+    '#endif',
+    'varying vec2 vUv;',
+    'uniform sampler2D uBg;',
+    'uniform vec2 uRes;',
+    'uniform vec2 uC;',        // 面板中心（CSS px，y 向上）
+    'uniform vec2 uHalf;',     // 半宽半高
+    'uniform float uR;',       // 圆角半径
+    'uniform float uAA;',      // 1 个设备像素等于多少 CSS px
+    'uniform float uBand;',    // 边缘折射带宽
+    'uniform vec2 uDropC;',    // 起点水滴（圆球）中心，y 向上
+    'uniform float uDropR;',   // 水滴半径
+    'uniform vec2 uDropS;',    // 水滴挤压（x 拉宽 / y 压扁），落地那下水感
+    'uniform float uBlend;',   // 融球过渡半径：>0 时两团液体连成一片
+
+    /* iOS 连续圆角：角部有符号距离预先烘焙进一张小纹理（单位 = 圆角半径），
+       uCExt 是角部沿直边占用的长度（1.528665 R），uDMax 是距离编码量程。 */
+    'uniform sampler2D uCorner;',
+    'uniform float uCExt;',
+    'uniform float uDMax;',
+    'uniform float uSq;',      // 连续圆角权重：1 = iOS 连续圆角，0 = 正圆角
+    'uniform float uRev;',     // 实体化进度：0 = 全虚，1 = 全实（自面板底边往上升）
+    'uniform float uGhost;',   // 虚化强度开关：0 关闭（小球静止态），1 完全生效
+    'uniform float uSel;',     // 0 = 面板（面板外输出背景），1 = 叠加件（面板外直接丢弃）
+    'uniform float uSoft;',    // 虚化打开时额外加宽的边缘过渡（px）
+
+    // 纹理里存的不是线性距离：q = sign(d) * sqrt(|d|/uDMax)，两头精度高中间也能用
+    'float decDist(float t){',
+    '  float e = t * 2.0 - 1.0;',
+    '  return e * abs(e) * uDMax;',
+    '}',
+
+    /* 形状距离：直边还是矩形，四个角换成 iOS 连续圆角的真曲线。
+       a 是到两条边各自向内缩进来的距离，圆角矩形场在 a 坐标下就是
+       length(max(R - a, 0)) + min(max(R - a.x, R - a.y), 0) - R。 */
+    'float shapeDist(vec2 q){',
+    '  vec2 a = uHalf - abs(q);',
+    '  vec2 qq = vec2(uR) - a;',
+    '  float dRound = length(max(qq, 0.0)) + min(max(qq.x, qq.y), 0.0) - uR;',
+    '  float lim = uCExt * uR;',
+    '  if(uSq > 0.002 && a.x < lim && a.y < lim){',
+    // 采样坐标夹在角部方框内；出了方框的部分按直线距离补上，
+    // 否则方框外的像素会被夹到边界上，凭空多出一圈假轮廓
+    '    vec2 ac = max(a, vec2(0.0));',
+    '    vec2 tc = clamp(ac / lim, 0.0, 1.0);',
+    '    float dApple = uR * decDist(texture2D(uCorner, tc).r);',
+    '    dApple += length(max(-a, vec2(0.0)));',
+    '    return mix(dRound, dApple, uSq);',
+    '  }',
+    '  return dRound;',
+    '}',
+
+    'vec3 sampleBG(vec2 p){',
+    '  vec2 uv = clamp(p / uRes, vec2(0.0015), vec2(0.9985));',
+    '  return texture2D(uBg, uv).rgb;',
+    '}',
+
+    'void main(){',
+    '  vec2 p = vUv * uRes;',
+    '  vec2 q = p - uC;',
+
+    // 离面板足够远的像素只输出背景
+    '  float reach = uDropR * max(1.0, max(uDropS.x, uDropS.y)) + uBlend + 14.0;',
+    '  if(abs(q.x) > uHalf.x + reach || abs(q.y) > uHalf.y + reach){',
+    '    if(uSel > 0.5){ discard; }',
+    '    gl_FragColor = vec4(sampleBG(p), 1.0);',
+    '    return;',
+    '  }',
+
+    '  float aa = max(uAA, 0.6) + uSoft;',
+    '  float e = aa;',
+    '  float d = shapeDist(q);',
+    '  if(uDropR > 0.5){',
+    '    vec2 dsv = uDropS;',
+    '    if(dsv.x < 0.05) dsv.x = 1.0;',
+    '    if(dsv.y < 0.05) dsv.y = 1.0;',
+    '    float dDrop = length((p - uDropC) / dsv) * uDropR - uDropR;',
+    '    if(uBlend > 0.002){',
+    '      float bk = uBlend;',
+    '      float hh = clamp(0.5 + 0.5 * (dDrop - d) / bk, 0.0, 1.0);',
+    '      d = mix(dDrop, d, hh) - bk * hh * (1.0 - hh);',
+    '    } else {',
+    '      d = min(d, dDrop);',
+    '    }',
+    '  }',
+    '  float fx = shapeDist(q + vec2(e, 0.0)) - shapeDist(q - vec2(e, 0.0));',
+    '  float fy = shapeDist(q + vec2(0.0, e)) - shapeDist(q - vec2(0.0, e));',
+    '  vec2 grad = vec2(fx, fy) / (2.0 * e);',
+    '  float gl = length(grad);',
+    '  vec2 n = gl > 1e-4 ? grad / gl : vec2(0.0, 1.0);',
+    // 实体化：从面板底边（pv=0）往上一路扫成实体，扫过的实、没扫到的虚
+    '  float cover0 = smoothstep(aa, -aa, d);',
+    '  float pv = clamp((q.y + uHalf.y) / max(2.0 * uHalf.y, 1.0), 0.0, 1.0);',
+    '  float fr = uRev * 1.20 - 0.02;',
+    '  float mat = 1.0 - smoothstep(fr - 0.18, fr, pv);',
+    '  float vis = mix(1.0, mat, uGhost);',
+    '  float cover = cover0 * vis;',
+
+    '  vec3 col = sampleBG(p);',
+
+    '  if(cover > 0.001){',
+    '    float s = max(-d, 0.0);',
+    '    float t = clamp(s / max(uBand, 1.0), 0.0, 1.0);',
+    '    float k = 1.0 - t;',
+
+    // 边缘向内弯折：贴边最强，向内侧平滑归零。采样点比像素点走得更快，
+    // 于是屏幕上的 1px 对应背景里不到 1px —— 放大率大于 1，图像被往外拉，
+    // 贴边那一圈正是「从更深处拽出来」的内容，这就是凹面。
+    '    float bend = 0.50 * pow(k, 2.6) + 0.26 * (1.0 - smoothstep(0.0, 0.30, t));',
+    '    bend += 0.16 * (1.0 - smoothstep(0.0, 0.10, t));',
+    '    float D = uBand * bend;',
+
+    // 凹面：整体放大采样，越靠边拉得越开，中心最平静
+    '    vec2 base = uC + q * 0.976;',
+
+    '    vec3 refr;',
+    '    refr.r = sampleBG(base - n * (D * 1.060)).r;',
+    '    refr.g = sampleBG(base - n * (D * 1.000)).g;',
+    '    refr.b = sampleBG(base - n * (D * 0.940)).b;',
+
+    '    refr = mix(refr, vec3(1.0), 0.018);',
+    '    refr += vec3(0.40, 0.60, 1.0) * 0.045 * pow(k, 5.0);',
+
+    '    col = mix(col, refr, cover);',
+    '  }',
+
+    // 边缘光环：一圈压在轮廓线上的亮环，不是向内的内高光。
+    // 凹腔接光的是远处的内壁，所以亮部落在背光一侧（右下），左上只留一点边。
+    '  float ring = max(0.0, 1.0 - abs(d) / 1.9);',
+    '  ring *= ring;',
+    '  float dirv = 0.5 + 0.5 * clamp(-dot(n, normalize(vec2(-0.35, 0.94))), 0.0, 1.0);',
+    '  col += vec3(1.0, 0.99, 0.97) * ring * (0.24 + 0.54 * dirv) * vis;',
+
+    // 光环外侧极淡的溢出
+    '  float bleed = max(0.0, 1.0 - max(d, 0.0) / 9.0);',
+    '  col += vec3(0.80, 0.88, 1.0) * pow(bleed, 5.0) * 0.10 * vis;',
+
+    '  gl_FragColor = vec4(col, 1.0);',
+    '}'
+  ].join('\n');
+
+  /* =========================================================
+     2. 编译与管线装配
+     ========================================================= */
+  function compile(type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      throw new Error('shader: ' + gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+
+  function link(vsSrc, fsSrc) {
+    var p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error('program: ' + gl.getProgramInfoLog(p));
+    }
+    return p;
+  }
+
+  /* ---- 背景模糊：把背景先揉糊一张，玻璃折射采样时直接取它 ---- */
+  var BLUR_FRAG = [
+    '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+    'precision highp float;',
+    '#else',
+    'precision mediump float;',
+    '#endif',
+    'varying vec2 vUv;',
+    'uniform sampler2D uSrc;',
+    'uniform vec2 uStep;',
+    'void main(){',
+    '  vec4 c = texture2D(uSrc, vUv) * 0.2824;',
+    '  c += (texture2D(uSrc, vUv + uStep * 1.0) + texture2D(uSrc, vUv - uStep * 1.0)) * 0.2200;',
+    '  c += (texture2D(uSrc, vUv + uStep * 2.0) + texture2D(uSrc, vUv - uStep * 2.0)) * 0.1039;',
+    '  c += (texture2D(uSrc, vUv + uStep * 3.0) + texture2D(uSrc, vUv - uStep * 3.0)) * 0.0298;',
+    '  c += (texture2D(uSrc, vUv + uStep * 4.0) + texture2D(uSrc, vUv - uStep * 4.0)) * 0.0052;',
+    '  gl_FragColor = vec4(c.rgb, 1.0);',
+    '}'
+  ].join('\n');
+
+  var bgProg = link(VERT, BG_FRAG);
+  var glProg = link(VERT, GLASS_FRAG);
+  var blurProg = link(VERT, BLUR_FRAG);
+  var blurU = {
+    src: gl.getUniformLocation(blurProg, 'uSrc'),
+    step: gl.getUniformLocation(blurProg, 'uStep')
+  };
+
+  var bgU = {
+    res: gl.getUniformLocation(bgProg, 'uRes'),
+    mode: gl.getUniformLocation(bgProg, 'uMode'),
+    time: gl.getUniformLocation(bgProg, 'uTime'),
+    photo: gl.getUniformLocation(bgProg, 'uPhoto'),
+    hasPhoto: gl.getUniformLocation(bgProg, 'uHasPhoto'),
+    aspect: gl.getUniformLocation(bgProg, 'uAspect'),
+    drift: gl.getUniformLocation(bgProg, 'uDrift')
+  };
+
+  var glU = {
+    bg: gl.getUniformLocation(glProg, 'uBg'),
+    corner: gl.getUniformLocation(glProg, 'uCorner'),
+    blur: gl.getUniformLocation(glProg, 'uBlur'),
+
+    ext: gl.getUniformLocation(glProg, 'uCExt'),
+    dmax: gl.getUniformLocation(glProg, 'uDMax'),
+    sq: gl.getUniformLocation(glProg, 'uSq'),
+    rev: gl.getUniformLocation(glProg, 'uRev'),
+    ghost: gl.getUniformLocation(glProg, 'uGhost'),
+    sel: gl.getUniformLocation(glProg, 'uSel'),
+    soft: gl.getUniformLocation(glProg, 'uSoft'),
+    res: gl.getUniformLocation(glProg, 'uRes'),
+    c: gl.getUniformLocation(glProg, 'uC'),
+    half: gl.getUniformLocation(glProg, 'uHalf'),
+    r: gl.getUniformLocation(glProg, 'uR'),
+    aa: gl.getUniformLocation(glProg, 'uAA'),
+    band: gl.getUniformLocation(glProg, 'uBand'),
+    dropC: gl.getUniformLocation(glProg, 'uDropC'),
+    dropR: gl.getUniformLocation(glProg, 'uDropR'),
+    dropS: gl.getUniformLocation(glProg, 'uDropS'),
+    blend: gl.getUniformLocation(glProg, 'uBlend')
+  };
+
+  // 全屏四边形
+  var quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+    -1, -1, 1, -1, -1, 1,
+    -1, 1, 1, -1, 1, 1
+  ]), gl.STATIC_DRAW);
+
+  function bindQuad(prog) {
+    var loc = gl.getAttribLocation(prog, 'aPos');
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  }
+
+  /* ---- 背景目标纹理 ---- */
+  var bgTex = gl.createTexture();
+  var bgFbo = gl.createFramebuffer();
+
+  /* 半分辨率的模糊底图（两趟可分离高斯：横向一张、纵向一张） */
+  var blurTexA = gl.createTexture();
+  var blurTexB = gl.createTexture();
+  var blurFboA = gl.createFramebuffer();
+  var blurFboB = gl.createFramebuffer();
+  var bw = 1, bh = 1;
+
+  function allocBlur(cw, ch) {
+    bw = Math.max(1, Math.floor(cw / 2));
+    bh = Math.max(1, Math.floor(ch / 2));
+    gl.bindTexture(gl.TEXTURE_2D, blurTexA);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, bw, bh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, blurTexB);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, bw, bh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blurFboA);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurTexA, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, blurFboB);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, blurTexB, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  var blankTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, blankTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([12, 14, 20, 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  var photoTex = null;
+  var photoReady = false;
+  var photoAspect = 1.5;
+
+  /* =========================================================
+     2.5 iOS 连续圆角：每角三段三次贝塞尔 + 角部距离场
+     ========================================================= */
+  /* 苹果 iOS 图标的连续圆角，每个角由三段三次贝塞尔（三阶贝塞尔）拼成，
+     常量是从 iOS 的 CGPath 里扒出来的：
+     直边在离角 1.528665R 处就结束，曲率从 0 平滑升到 1/R，再对称落回 0，
+     所以直线是一路「慢慢」过渡成圆角的，而不是直角突然接一段圆弧。 */
+  var APPLE_P = 1.528665;
+  var APPLE_SEGS = [
+    [[1.528665, 0], [1.08849296, 0], [0.86840694, 0], [0.63149379, 0.07491139]],
+    [[0.63149379, 0.07491139], [0.37282383, 0.16905956], [0.16905956, 0.37282383], [0.07491139, 0.63149379]],
+    [[0.07491139, 0.63149379], [0, 0.86840694], [0, 1.08849296], [0, 1.528665]]
+  ];
+  var DMAX = 1.7;      // 距离编码量程（单位：圆角半径）
+  var CTEX = 128;      // 距离场纹理边长
+
+  function cubicAt(seg, t) {
+    var m = 1 - t;
+    var a = m * m * m, b = 3 * m * m * t, c = 3 * m * t * t, d = t * t * t;
+    return [a * seg[0][0] + b * seg[1][0] + c * seg[2][0] + d * seg[3][0],
+            a * seg[0][1] + b * seg[1][1] + c * seg[2][1] + d * seg[3][1]];
+  }
+
+  // 角部曲线采样（单位半径，从 (P,0) 走到 (0,P)）
+  var cornerPoly = (function () {
+    var pts = [];
+    for (var s = 0; s < APPLE_SEGS.length; s++) {
+      for (var i = 0; i < 24; i++) pts.push(cubicAt(APPLE_SEGS[s], i / 24));
+    }
+    pts.push([0, APPLE_P]);
+    return pts;
+  })();
+
+  function segDist2(px, py, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1;
+    var t = ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy || 1);
+    t = t < 0 ? 0 : (t > 1 ? 1 : t);
+    var ax = x1 + t * dx - px, ay = y1 + t * dy - py;
+    return ax * ax + ay * ay;
+  }
+
+  function curveYat(x) {
+    for (var i = 0; i < cornerPoly.length - 1; i++) {
+      var a = cornerPoly[i], b = cornerPoly[i + 1];
+      if ((x <= a[0] && x >= b[0]) || (x >= a[0] && x <= b[0])) {
+        var t = a[0] === b[0] ? 0 : (x - a[0]) / (b[0] - a[0]);
+        return a[1] + t * (b[1] - a[1]);
+      }
+    }
+    return x <= 0 ? APPLE_P : 0;
+  }
+
+  // 烘焙：每个纹素存 sqrt 编码的有符号距离（面板内侧为负）
+  var cornerField = new Float32Array(CTEX * CTEX);
+  var cornerTex = gl.createTexture();
+  (function bakeCorner() {
+    var data = new Uint8Array(CTEX * CTEX * 4);
+    for (var j = 0; j < CTEX; j++) {
+      for (var i = 0; i < CTEX; i++) {
+        var u = (i + 0.5) / CTEX * APPLE_P;
+        var v = (j + 0.5) / CTEX * APPLE_P;
+        var best = 1e9;
+        for (var k = 0; k < cornerPoly.length - 1; k++) {
+          var dd = segDist2(u, v, cornerPoly[k][0], cornerPoly[k][1], cornerPoly[k + 1][0], cornerPoly[k + 1][1]);
+          if (dd < best) best = dd;
+        }
+        var dist = Math.sqrt(best);
+        if (v > curveYat(u)) dist = -dist;            // 曲线靠面板那一侧为负
+        cornerField[j * CTEX + i] = dist;
+        var q = Math.sqrt(Math.min(Math.abs(dist) / DMAX, 1)) * (dist < 0 ? -1 : 1);
+        data[(j * CTEX + i) * 4] = Math.round((q * 0.5 + 0.5) * 255);
+        data[(j * CTEX + i) * 4 + 1] = 255;
+        data[(j * CTEX + i) * 4 + 2] = 255;
+        data[(j * CTEX + i) * 4 + 3] = 255;
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, cornerTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, CTEX, CTEX, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  })();
+
+  function cornerLookup(u, v) {          // 单位半径 → 有符号距离（单位半径）
+    var x = Math.max(0, Math.min(1, u / APPLE_P)) * (CTEX - 1);
+    var y = Math.max(0, Math.min(1, v / APPLE_P)) * (CTEX - 1);
+    return cornerField[Math.round(y) * CTEX + Math.round(x)];
+  }
+
+  /* 与着色器一致的形状距离（px）：ax / ay 是到两条边各自向内缩进来的距离 */
+  function shapeDistJS(ax, ay, R, sq) {
+    var qx = R - ax, qy = R - ay;
+    var dRound = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - R;
+    var lim = APPLE_P * R;
+    if (sq > 0.002 && ax < lim && ay < lim) {
+      var cx = Math.max(ax, 0), cy = Math.max(ay, 0);
+      var dApple = R * cornerLookup(cx / R, cy / R) + Math.hypot(Math.max(-ax, 0), Math.max(-ay, 0));
+      return (1 - sq) * dRound + sq * dApple;
+    }
+    return dRound;
+  }
+
+  /* =========================================================
+     3. 布局与几何
+     ========================================================= */
+  var W = 0, H = 0, DPR = 1;
+  var topY = 110, openW = 352, openH = 348;
+  var CLOSED = { w: 76, h: 76, r: 38 };
+  var OPEN_R = 50;
+  var SIZE = 1;                // 展开尺寸倍率
+  var baseW = 352, baseH = 348; // 100% 时的展开尺寸（内容按这个排，再整体缩放）
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(1, Math.floor(window.innerWidth));
+    H = Math.max(1, Math.floor(window.innerHeight));
+
+    var cw = Math.floor(W * DPR);
+    var ch = Math.floor(H * DPR);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+
+    gl.bindTexture(gl.TEXTURE_2D, bgTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cw, ch, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bgFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, bgTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    allocBlur(cw, ch);
+
+    layoutMetrics();
+  }
+
+  // 只重算尺寸，不重传纹理：拖「大小」滑块和收起参数时用这个
+  function layoutMetrics() {
+    topY = Math.round(Math.max(84, Math.min(152, H * 0.16)));
+    var hudH = 0;
+    var hudEl = document.getElementById('hud');
+    if (hudEl) hudH = hudEl.getBoundingClientRect().height;
+    baseW = Math.round(Math.min(360, W - 56));
+    // HUD 再高也只按 320 留白，免得参数面板把菜单本身挤没
+    baseH = Math.round(Math.max(208, Math.min(348, H - topY - Math.min(hudH, 320) - 16)));
+    openW = Math.round(baseW * SIZE);
+    openH = Math.round(baseH * SIZE);
+    measureTray();
+  }
+
+  /* =========================================================
+     4. 状态与弹簧
+     ========================================================= */
+  var S = {
+    y: 0,          // 0 = 收成小球，1 = 完全展开（允许少量越界，越界即回弹）
+    v: 0,
+    target: 0,
+    drag: false,
+    startY: 0,
+    startOpen: 0,
+    lastMoveT: 0,
+    moved: 0,
+    mode: 0
+  };
+
+  // 回弹幅度上限：从 ±0.45 收到 ±0.20，抖动范围明显变小
+  var OVER_UP = 1.20;
+  var OVER_DOWN = -0.20;
+
+  var driftX = 0, driftY = 0;
+  var driftTX = 0, driftTY = 0;
+  var px = 0, py = 0;
+
+  /* 主弹簧决定「张开到哪」，果冻弹簧滞后跟随它，
+     两者的差就是水的形变幅度（拉伸时变窄、压扁时变宽，体积基本不变）。 */
+  var J = { y: 0, v: 0 };
+  var wobble = 0;
+  var focusS = 0;          // 0 = 虚化，1 = 实体化完成（= 前沿进度）
+  /* 实体化前沿：慢半拍地追张开度。于是先是面板底边那条线先实，
+     再一路往上把整块刷成实体，没刷到的部分保持虚的。 */
+  /* ---- 1:1 复刻 ghn-ui / glass_blur_popup_menu 的 520ms 水滴融球编排 ---- */
+  var animT = 99;              // 本次展/收已经走了多少秒
+  var lastTarget = 0;
+  var BALL_T = 0.5;            // 收起时那颗球在横向上站哪儿（0=左，1=右）
+  var BAL = { v: 0, vel: 0 };  // 球落地的水弹：低阻尼弹簧，全程实时积分
+  var balKicked = false;
+  var CRv = 50;                // 圆角自己的缓动值（打断动画时不瞬移）
+  var lastAdt = 0.016;
+  var TM = 1.3;                // 整体节奏放慢倍率（原版 520ms 手机上偏快）
+  var T_OPEN = 0.52 * 1.3;     // 展开总时长（秒）
+  var T_CLOSE = 0.53 * 1.3;
+  var SPEED = 1;               // 0.25× 慢放
+  var scrubbing = false;       // 进度条拖动中
+  var scrubT = 0.676;           // 拖到的动画时刻（秒）
+
+  // 进度 → 时间：按原版弹簧采样一张表，倒着查
+  var TBL = (function () {
+    var a = [];
+    for (var i = 0; i <= 320; i++) {
+      var t = i * 0.002;
+      a.push([t, springAt(310, 0.76, t)]);
+    }
+    return a;
+  })();
+  function tForP(p) {
+    for (var i = 0; i < TBL.length; i++) {
+      if (TBL[i][1] >= p) return TBL[i][0];
+    }
+    return 0.64;
+  }
+
+  function springAt(k, zeta, t) {
+    if (t <= 0) return 0;
+    var w = Math.sqrt(k), z = zeta * w;
+    var wd = w * Math.sqrt(1 - zeta * zeta);
+    return 1 - Math.exp(-z * t) * (Math.cos(wd * t) + (z / wd) * Math.sin(wd * t));
+  }
+  function riseFall(t, peak, sharp) {
+    if (t <= 0) return 0;
+    var x = t / peak;
+    return Math.pow(x, sharp) * Math.exp(sharp * (1 - x));
+  }
+  function lerpN(a, b, t) { return a + (b - a) * t; }
+  function clampN(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function easeOutCubic(t) { t = clampN(t, 0, 1); return 1 - Math.pow(1 - t, 3); }
+
+  var RV = { v: 0, vel: 0 };
+  var ghostAmt = 0;        // 虚化强度开关（小球静止态为 0，不会把小球糊掉）
+
+  function step(dtRaw) {
+    var dt = dtRaw * SPEED;
+    var adt = dt / TM;          // 动画自身的时间轴，整体放慢
+    lastAdt = adt;
+
+    if (scrubbing) {
+      // 进度条 = 动画时间轴：拖到哪一毫秒，就用那一毫秒的弹簧值实时算几何，
+      // 没有一条预置关键帧，和自然播放完全同一条公式
+      animT = scrubT;
+      S.y = clampN(springAt(310, 0.58, scrubT / TM), OVER_DOWN, OVER_UP);
+      S.v = 0;
+      S.target = 1;
+      closingNow = false;
+      J.y = S.y; J.v = 0;
+      wobble = 0;
+      RV.v = clampN(S.y, 0, 1); RV.vel = 0;
+      focusS = RV.v;
+      ghostAmt = 0;
+      lastAdt = 0;              // 拖动进度条时圆角直接跟手
+      return;
+    }
+
+    closingNow = S.target < 0.5;
+    if (S.target !== lastTarget) { lastTarget = S.target; animT = 0; }
+    if (!S.drag) animT += adt;
+
+    var vLand = 0;
+
+    if (!S.drag) {
+      var k = 310;                 // 原版展开刚度
+      // 全程都是实时积分出来的，没有一条写死的关键帧：
+      // 展开把阻尼压到 0.58：面板会胀大 10% 再缩过头一点，来回弹两下才停，
+      // 全是这一个弹簧实时积出来的；收起 0.62 直接砸回小球，
+      // 砸上的那点速度灌给球，让球自己颤两下
+      var zeta = closingNow ? 0.62 : 0.58;
+      var c = 2 * Math.sqrt(k) * zeta;
+      var a = -k * (S.y - S.target) - c * S.v;
+
+      var yPrev = S.y;
+      var vPre = S.v;
+      S.v += a * adt;
+      S.y += S.v * adt;
+      // 穿过 0 的那一帧记下砸下来的速度（这一帧 y 可能从 +0.03 直接跳到 -0.02）
+      if (yPrev > 0 && S.y <= 0) vLand = Math.min(vLand, Math.min(vPre, S.v));
+
+      if (Math.abs(S.y - S.target) < 0.0015 && Math.abs(S.v) < 0.02) {
+        if (S.v < -0.25) vLand = S.v;
+        S.y = S.target;
+        S.v = 0;
+      }
+      if (S.y < OVER_DOWN) {
+        if (S.v < -0.25) vLand = S.v;      // 记下真正砸到位的速度
+        S.y = OVER_DOWN;
+        S.v = Math.abs(S.v) * 0.10;
+      }
+      if (S.y > OVER_UP) { S.y = OVER_UP; S.v = -Math.abs(S.v) * 0.10; }
+    }
+
+    // 收回到位那一下：把落地速度灌进一个低阻尼弹簧，
+    // 球自己会先压宽、再抽高、再压宽……颤两下停住，不是写死的两帧
+    if (closingNow && !balKicked && vLand < -0.8) {
+      // 砸得越狠形变越大；直接给形状振幅，别再靠速度换算
+      var amp = clampN(-vLand / 8, 0.12, 0.30);
+      BAL.vel += amp * Math.sqrt(540);
+      balKicked = true;
+    }
+    if (!closingNow || S.y > 0.05) balKicked = false;
+    if (S.y > 0.055) { BAL.v *= Math.max(0, 1 - 9 * dt); BAL.vel *= Math.max(0, 1 - 9 * dt); }
+    var kB = 540, zB = 0.19;
+    BAL.vel += (-kB * BAL.v - 2 * Math.sqrt(kB) * zB * BAL.vel) * adt;
+    BAL.v += BAL.vel * adt;
+    if (BAL.v > 0.34) { BAL.v = 0.34; BAL.vel = Math.min(0, BAL.vel); }
+    else if (BAL.v < -0.34) { BAL.v = -0.34; BAL.vel = Math.max(0, BAL.vel); }
+
+    // 果冻弹簧：欠阻尼，落后主进度一点点再追上去
+    var kJ = 300, zJ = 0.32;
+    var aj = -kJ * (J.y - S.y) - 2 * Math.sqrt(kJ) * zJ * J.v;
+    J.v += aj * adt;
+    J.y += J.v * adt;
+
+    wobble = S.y - J.y;
+    if (wobble > 0.30) wobble = 0.30;
+    else if (wobble < -0.30) wobble = -0.30;
+
+    // 绘制前沿：拖动时直接跟手，松手后才由弹簧收尾，不是写死的时间轴
+    var rt = S.y < 0 ? 0 : (S.y > 1 ? 1 : S.y);
+    if (S.drag) {
+      RV.v = rt;
+      RV.vel = 0;
+    } else {
+      var kr = 120, zr = 0.90;
+      RV.vel += (-kr * (RV.v - rt) - 2 * Math.sqrt(kr) * zr * RV.vel) * adt;
+      RV.v += RV.vel * adt;
+      if (RV.v < 0) { RV.v = 0; RV.vel = 0; }
+      else if (RV.v > 1) { RV.v = 1; RV.vel = 0; }
+    }
+    focusS = RV.v;
+
+    // 06:17 那种弹层：整块卡片一起弹出来，不再做自底向上的实体化扫描
+    ghostAmt = 0;
+    window.__land = { vl: vLand, k: balKicked, bal: BAL.v, y: S.y, v: S.v, tg: S.target };
+  }
+
+  var G = { w: 76, h: 76, r: 38, cx: 0, cy: 0, top: 0, band: 8 };
+
+  var closingNow = false;      // 收起方向：只影响弹簧阻尼，不是另一条动画
+
+  function computeGeom() {
+    var pr = S.y;
+    var pcl = clampN(pr, 0, 1.18);
+    var closing = S.target < 0.5;
+
+    // 球可以左右挪：融球的起点跟着球走，终点（ccx）永远在正中间
+    var halfB = CLOSED.w * 0.5 + 14;
+    var acx = clampN(halfB + BALL_T * (W - halfB * 2), halfB, W - halfB);
+    var acy = topY + CLOSED.h * 0.5;                  // 收起时那颗球
+    var ccx = W * 0.5, ccy = topY + openH * 0.5;      // 展开后的面板中心
+
+    // 面板本体：从球的一小团长到目标尺寸
+    var sc = lerpN(0.41 * Math.min(CLOSED.w, CLOSED.h) / Math.max(1, openW), 1, pcl);
+    var hgt = lerpN(openW, openH, pcl);
+    var w = Math.max(4, openW * sc);
+    var h = Math.max(4, hgt * sc);
+
+    // 过冲那一瞬间别整块等比放大，横着摊开、竖着压低，才像水在晃
+    var ovGate = clampN((pcl - 0.55) / 0.45, 0, 1);
+    var ov = clampN(pcl - 1, -0.16, 0.16) * ovGate;
+    w *= 1 + ov * 0.70;
+    h *= 1 - ov * 0.80;
+    w = Math.min(w, W - 16);      // 弹到最大也不许顶出屏幕
+
+    // 冲量弧线：先朝卡片方向涌一下，再落位
+    var toY = ccy - acy, toX = ccx - acx;
+    var distY = Math.abs(toY);
+    var signY = toY === 0 ? 0 : (toY > 0 ? 1 : -1);
+    var impulse = closing
+      ? riseFall(animT, 0.076, 2.4) * (0.14 * distY / Math.max(1, distY + 23))
+      : riseFall(animT, 0.111, 3.3);
+    var dipY = signY * (Math.min(1, distY / 30) * 23 + 0.124 * distY) * impulse;
+    var dipX = clampN(toX * 0.12, -14, 14) * impulse;
+
+    // 圆角弧：展开前段先拉成胶囊，80ms 后才开始收成卡片圆角
+    // 圆角不是到点就收，而是整段动画慢慢过渡到滑块那个值：
+    // 开头是最圆（胶囊），越接近收尾越接近 圆角 滑块，最后一帧正好等于滑块值
+    var arcT = closing ? clampN(1 - animT / T_CLOSE, 0, 1) : clampN(animT / T_OPEN, 0, 1);
+    var arcEase = arcT * arcT * (3 - 2 * arcT);     // smoothstep：两头都慢
+    var cornersLeft = 1 - arcEase;
+    var corners = OPEN_R + openW * 0.48 * cornersLeft;
+    var rT = Math.max(2, Math.min(h * 0.5, corners) * sc);
+    rT = clampN(rT, 2, Math.min(w, h) * 0.5);
+    // 收成小球时这块自己也得是圆的，不然方角会从水滴里戳出来
+    rT = lerpN(Math.min(w, h) * 0.5, rT, clampN((pcl - 0.04) / 0.10, 0, 1));
+
+    // 圆角不直接吃 animT 的结果：打断/反向时 animT 会归零，圆角会从"超圆"瞬跳回来。
+    // 这里让圆角自己带一点跟随时间，任何跳变都被抹成一段过渡
+    if (lastAdt <= 0) {
+      CRv = rT;
+    } else {
+      var kk = 1 - Math.exp(-26 * lastAdt);
+      CRv += (rT - CRv) * kk;
+    }
+    var r = clampN(CRv, 2, Math.min(w, h) * 0.5);
+
+    var cx = lerpN(acx, ccx, pcl) + dipX;
+    var cy = lerpN(acy, ccy, pcl) + dipY;
+
+    G.w = w;
+    G.h = h;
+    G.r = r;
+    G.cx = cx;
+    G.cy = cy;
+    G.top = cy - h * 0.5;
+    G.band = Math.max(7, Math.min(26, Math.min(w, h) * 0.085));
+
+    // 起点水滴：一路缩到球的 1/4，钻进面板里去
+    var ext = lerpN(1, 0.25, pcl);
+    var dr = Math.max(2, CLOSED.w * ext * 0.5);
+    var inset = Math.max(CLOSED.w, CLOSED.h) * 0.25 * 0.5 + 28 + 8;
+    var tcx, tcy;
+    if (w <= inset * 2 || h <= inset * 2) {
+      tcx = cx; tcy = cy;
+    } else {
+      tcx = clampN(lerpN(acx, ccx, 0.25), cx - w * 0.5 + inset, cx + w * 0.5 - inset);
+      tcy = clampN(lerpN(acy, ccy, 0.25), cy - h * 0.5 + inset, cy + h * 0.5 - inset);
+    }
+    var dcx = lerpN(acx, tcx, pcl), dcy = lerpN(acy, tcy, pcl);
+    var bs = clampN(BAL.v * 0.92, -0.30, 0.30);
+    G.drop = { cx: dcx, cy: dcy, r: dr, sx: 1 + bs, sy: 1 - bs };
+
+    // 融球：前 135ms 把两团液体拉成一片；水滴整个钻进面板后就不需要了
+    var dropInPlat = (dcx + dr < cx + w * 0.5 - 2 && dcx - dr > cx - w * 0.5 + 2 &&
+                      dcy + dr < cy + h * 0.5 - 2 && dcy - dr > cy - h * 0.5 + 2);
+    var platInDrop = Math.hypot(dcx - cx, dcy - cy) + Math.hypot(w * 0.5, h * 0.5) <= dr - 1.5;
+    G.blend = (dropInPlat || platInDrop) ? 0 : 28 * easeOutCubic(animT / 0.135);
+  }
+
+  /* 连续圆角权重：面板状态是 1（iOS 连续圆角），
+     收成小球、圆角半径逼近半宽时平滑回落到 0（正圆），否则小球会变成方块。 */
+  function squircleWeight(w, h, r) {
+    var t = r / Math.max(Math.min(w, h) * 0.5, 0.5);
+    t = t < 0 ? 0 : (t > 1 ? 1 : t);
+    var s = (t - 0.58) / 0.36;
+    s = s < 0 ? 0 : (s > 1 ? 1 : s);
+    return 1 - s * s * (3 - 2 * s);
+  }
+
+  /* =========================================================
+     5. 绘制
+     ========================================================= */
+  function draw(t) {
+    var cw = canvas.width, ch = canvas.height;
+
+    // ---- 第一趟：背景 ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bgFbo);
+    gl.viewport(0, 0, cw, ch);
+    gl.useProgram(bgProg);
+    bindQuad(bgProg);
+
+    gl.uniform2f(bgU.res, W, H);
+    gl.uniform1f(bgU.mode, S.mode);
+    gl.uniform1f(bgU.time, t);
+    gl.uniform1f(bgU.hasPhoto, photoReady ? 1 : 0);
+    gl.uniform1f(bgU.aspect, photoAspect);
+    gl.uniform2f(bgU.drift, driftX, driftY);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, photoReady ? photoTex : blankTex);
+    gl.uniform1i(bgU.photo, 0);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // ---- 第二趟：玻璃 ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, cw, ch);
+    gl.useProgram(glProg);
+    bindQuad(glProg);
+
+    gl.uniform2f(glU.res, W, H);
+    gl.uniform1f(glU.ext, APPLE_P);
+    gl.uniform1f(glU.dmax, DMAX);
+    gl.uniform1f(glU.aa, 1 / DPR);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, bgTex);
+    gl.uniform1i(glU.bg, 0);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, cornerTex);
+    gl.uniform1i(glU.corner, 1);
+
+
+    // 主面板
+    gl.uniform1f(glU.sel, 0);
+    gl.uniform2f(glU.c, G.cx, H - G.cy);
+    gl.uniform2f(glU.half, G.w * 0.5, G.h * 0.5);
+    gl.uniform1f(glU.r, G.r);
+    gl.uniform1f(glU.sq, squircleWeight(G.w, G.h, G.r));
+    gl.uniform1f(glU.rev, RV.v);
+    gl.uniform1f(glU.ghost, ghostAmt);
+    gl.uniform1f(glU.soft, (1 - focusS) * 6.0);
+    gl.uniform1f(glU.band, G.band);
+    if (G.drop) {
+      gl.uniform2f(glU.dropC, G.drop.cx, H - G.drop.cy);
+      gl.uniform1f(glU.dropR, G.drop.r);
+      gl.uniform2f(glU.dropS, G.drop.sx || 1, G.drop.sy || 1);
+      gl.uniform1f(glU.blend, G.blend || 0);
+    } else {
+      gl.uniform1f(glU.dropR, 0);
+      gl.uniform2f(glU.dropS, 1, 1);
+      gl.uniform1f(glU.blend, 0);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // 底部导航：同一套液态玻璃，第二趟单独画，只覆盖它自己那块
+    if (tray.w > 4 && tray.h > 4) {
+      gl.uniform1f(glU.sel, 1);
+      gl.uniform2f(glU.c, tray.cx, H - tray.cy);
+      gl.uniform2f(glU.half, tray.w * 0.5, tray.h * 0.5);
+      gl.uniform1f(glU.r, Math.min(tray.h * 0.5, tray.w * 0.25));
+      gl.uniform1f(glU.sq, 1);
+      gl.uniform1f(glU.rev, 1);
+      gl.uniform1f(glU.ghost, 0);
+      gl.uniform1f(glU.dropR, 0);
+      gl.uniform2f(glU.dropS, 1, 1);
+      gl.uniform1f(glU.soft, 0);
+      gl.uniform1f(glU.band, Math.max(9, Math.min(20, tray.h * 0.34)));
+      gl.uniform1f(glU.dropR, 0);
+      gl.uniform1f(glU.blend, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+  }
+
+  /* 底部导航的矩形：直接量 .chips 的位置，跟着布局走 */
+  var tray = { cx: 0, cy: 0, w: 0, h: 0 };
+  function measureTray() {
+    var el = document.querySelector('.chips');
+    if (!el) { tray.w = 0; return; }
+    var r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) { tray.w = 0; return; }
+    tray.cx = r.left + r.width * 0.5;
+    tray.cy = r.top + r.height * 0.5;
+    tray.w = r.width;
+    tray.h = r.height;
+  }
+
+  var lastOpacity = -1;
+  var lastScale = -1;
+  var lastBlurPx = -1;
+  var lastVis = '';
+
+  /* CSS 毛玻璃：几何跟随面板，模糊量 = 滑块值 × 张开程度
+     （收成小球时弱一点，免得整颗糊掉） */
+  var BLUR_SET = 8;
+  var DEFOCUS_MAX = 16;      // 虚化打开时额外叠加的模糊上限（px）
+
+  /* ---- iOS 连续圆角的 SVG path（给 CSS 层裁切，和 WebGL 用同一套场函数） ---- */
+  var CORNER_SEG = 18;          // 每个角沿直边采样的段数
+  var CLIP_OK = false;
+  try {
+    CLIP_OK = !!(window.CSS && CSS.supports && CSS.supports('clip-path', 'path("M0 0 L10 10")'));
+  } catch (err) { CLIP_OK = false; }
+
+  /* 从直边端点出发，沿「到两条边的内缩距离」等分采样，
+     用二分法解出曲线上的另一个坐标 —— 四点三次贝塞尔解不出解析式，
+     这样得到的折线在 2x 屏上与真曲线偏差 < 0.1px。 */
+  function panelPath(w, h, r, sq) {
+    if (r < 0.4) return 'M0 0 L' + w.toFixed(2) + ' 0 L' + w.toFixed(2) + ' ' + h.toFixed(2) +
+                    ' L0 ' + h.toFixed(2) + ' Z';
+    var lim = Math.min(APPLE_P * r, Math.min(w, h) * 0.5);
+    var pts = [];
+
+    function corner(cx, cy, sx, sy, rev) {
+      var list = [];
+      for (var i = 0; i <= CORNER_SEG; i++) {
+        var ax = lim * (1 - i / CORNER_SEG);
+        var lo = 0, hi = lim;
+        for (var it = 0; it < 20; it++) {
+          var mid = (lo + hi) * 0.5;
+          if (shapeDistJS(ax, mid, r, sq) > 0) lo = mid; else hi = mid;
+        }
+        list.push([cx + sx * ax, cy + sy * (lo + hi) * 0.5]);
+      }
+      if (rev) list.reverse();
+      for (var k = 0; k < list.length; k++) pts.push(list[k]);
+    }
+
+    corner(w, 0, -1, 1, false);    // 右上 → 从 (w - lim, 0) 出发
+    corner(w, h, -1, -1, true);    // 右下
+    corner(0, h, 1, -1, false);    // 左下
+    corner(0, 0, 1, 1, true);      // 左上，收到 (lim, 0) 与起点闭合
+
+    var d = '';
+    for (var i = 0; i < pts.length; i++) {
+      d += (i ? ' L' : 'M') + pts[i][0].toFixed(2) + ' ' + pts[i][1].toFixed(2);
+    }
+    return d + ' Z';
+  }
+
+  var lastPathKey = '';
+  var lastMaskKey = '';
+  function syncFrost() {
+    var inset = 2.0;
+    var w = Math.max(1, G.w - inset * 2);
+    var h = Math.max(1, G.h - inset * 2);
+    var r = Math.max(0, Math.min(G.r - inset, Math.min(w, h) * 0.5));
+    var sq = squircleWeight(w + inset * 2, h + inset * 2, G.r);
+
+    frostEl.style.left = (G.cx - G.w * 0.5 + inset).toFixed(1) + 'px';
+    frostEl.style.top = (G.top + inset).toFixed(1) + 'px';
+    frostEl.style.width = w.toFixed(1) + 'px';
+    frostEl.style.height = h.toFixed(1) + 'px';
+    // 圆角兜底：clip-path 若被浏览器忽略，也不让方角漏到玻璃轮廓外面
+    frostEl.style.borderRadius = r.toFixed(1) + 'px';
+
+    if (CLIP_OK) {
+      var key = w.toFixed(1) + '|' + h.toFixed(1) + '|' + r.toFixed(1) + '|' + sq.toFixed(2);
+      if (key !== lastPathKey) {
+        lastPathKey = key;
+        var d = 'path("' + panelPath(w, h, r, sq) + '")';
+        frostEl.style.webkitClipPath = d;
+        frostEl.style.clipPath = d;
+      }
+    }
+
+    // 和 WebGL 那条前沿同步的遮罩：下实上虚，前沿扫过才实起来
+    var frm = RV.v * 1.20 - 0.02;
+    var mkey;
+    if (RV.v > 0.995 || ghostAmt < 0.004) {
+      // 画满了就撤掉遮罩，毛玻璃整块都在
+      mkey = 'none';
+      if (mkey !== lastMaskKey) {
+        lastMaskKey = mkey;
+        frostEl.style.webkitMaskImage = 'none';
+        frostEl.style.maskImage = 'none';
+      }
+    } else {
+      var ma = Math.max(0, Math.min(0.98, frm - 0.18));
+      var mb = Math.max(ma + 0.02, Math.min(1, frm));
+      mkey = ma.toFixed(3) + '|' + mb.toFixed(3);
+      if (mkey !== lastMaskKey) {
+        lastMaskKey = mkey;
+        var mk = 'linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,1) ' + (ma * 100).toFixed(1) +
+                 '%, rgba(0,0,0,0) ' + (mb * 100).toFixed(1) + '%, rgba(0,0,0,0) 100%)';
+        frostEl.style.webkitMaskImage = mk;
+        frostEl.style.maskImage = mk;
+      }
+    }
+
+    var open = S.y < 0 ? 0 : (S.y > 1 ? 1 : S.y);
+    // 收起时小球是清晰玻璃：模糊只跟着展开度长。
+    // 起飞阶段额外补一点失焦（跟着 open 走而不是跟着前沿），
+    // 这样全开那一刻正好落回滑块值，不会在收尾突然把模糊撤掉。
+    var openK = Math.min(1, Math.max(0, (open - 0.05) / 0.55));
+    var target = BLUR_SET * openK + DEFOCUS_MAX * (1 - open) * 0.5;
+    var q = Math.round(target * 2) / 2;
+
+    // 面板还缩在球里的时候这一层不能露头，否则小球里会出现一个淡方块
+    var visK = (open - 0.10) / 0.20;
+    visK = visK < 0 ? 0 : (visK > 1 ? 1 : visK);
+    if (visK.toFixed(2) !== lastVis) {
+      lastVis = visK.toFixed(2);
+      frostEl.style.opacity = lastVis;
+    }
+
+    // 模糊没变就不用重写（过渡自己会补齐）
+    if (q === lastBlurPx) return;
+    lastBlurPx = q;
+    // 模糊交给 CSS backdrop-filter：只作用于这一块菜单，背景其他区域保持清晰。
+    // WebGL 只管折射和边缘高光，所以高光环不会被糊掉。
+    var bf = q > 0.2
+      ? 'blur(' + q.toFixed(1) + 'px) saturate(1.55)'
+      : 'none';
+    frostEl.style.webkitBackdropFilter = bf;
+    frostEl.style.backdropFilter = bf;
+    // 边缘 2px 的羽化：让"糊/不糊"的交界不出现一条硬线
+    frostEl.style.filter = q > 0.2 ? 'blur(2.5px)' : 'none';
+    // 极淡的玻璃本体，让玻璃有一点点厚度感
+    frostEl.style.background = q > 0.2
+      ? 'rgba(255,255,255,' + (0.010 + 0.020 * Math.min(1, q / 20)).toFixed(3) + ')'
+      : 'rgba(255,255,255,0.010)';
+  }
+
+  var rows = [];
+
+  function syncDOM() {
+    menuEl.style.left = (G.cx - G.w * 0.5) + 'px';
+    menuEl.style.top = G.top + 'px';
+    menuEl.style.width = G.w + 'px';
+    menuEl.style.height = G.h + 'px';
+    menuEl.style.borderRadius = G.r + 'px';
+
+    syncFrost();
+
+    /* 弹层：内容按 opensize 排版，整体按面板尺寸等比缩放。
+       小卡片里就是完整的菜单（缩小的），一路放大铺满，跟视频里那张白卡片一样。 */
+    var sc = G.w / Math.max(baseW, 1);
+    if (sc < 0.02) sc = 0.02;
+    var o = (S.y - 0.015) / 0.075;
+    o = o < 0 ? 0 : (o > 1 ? 1 : o);
+    var sk = Math.round(sc * 2000) / 2000;
+    if (sk !== lastScale || Math.abs(o - lastOpacity) > 0.004) {
+      lastScale = sk;
+      lastOpacity = o;
+      listEl.style.width = baseW + 'px';
+      listEl.style.height = baseH + 'px';
+      listEl.style.transformOrigin = '0 0';
+      listEl.style.opacity = o.toFixed(3);
+      listEl.style.transform = 'scale(' + sk.toFixed(4) + ')';
+      // 内容跟着一起从糊到清（原版 contentBlur 4.2dp 收尾）
+      var cb = 4.2 * (1 - Math.min(1, Math.max(0, S.y)));
+      listEl.style.filter = cb > 0.35 ? 'blur(' + cb.toFixed(1) + 'px)' : 'none';
+    }
+
+    /* 内容整块淡入：弹层铺开的同时文字一起浮上来，不再逐行扫描 */
+    if (!rows.length) {
+      rows = [].slice.call(listEl.querySelectorAll('.row'));
+      for (var i0 = 0; i0 < rows.length; i0++) {
+        rows[i0].style.opacity = '1';
+        rows[i0].style.filter = 'none';
+      }
+    }
+  }
+
+  var lastT = 0;
+  var lastDt = 0.016;
+  var TEXT_BLUR_MAX = 11;
+
+  // 调试用：读出当前几何，方便逐帧核对
+  window.__geom = function () {
+    return { y: S.y, t: animT, w: G.w, h: G.h, r: G.r, cx: G.cx, cy: G.cy,
+             bal: BAL.v, dsx: G.drop ? G.drop.sx : 1, dropR: G.drop ? G.drop.r : 0,
+             blend: G.blend || 0,
+             p: progInput ? progInput.value : null };
+  };
+
+  function frame(now) {
+    var dt = (now - lastT) / 1000;
+    lastT = now;
+    if (!(dt > 0)) dt = 0.016;
+    if (dt > 0.034) dt = 0.034;
+    lastDt = dt;
+
+    // 背景视差改成缓动跟随，指针移动不再直接拽动画面
+    var ease = 1 - Math.exp(-7 * dt);
+    driftX += (driftTX - driftX) * ease;
+    driftY += (driftTY - driftY) * ease;
+
+    step(dt);
+    computeGeom();
+    draw(now * 0.001);
+    syncDOM();
+
+    if (scrubbing && msNum) msNum.textContent = Math.round(scrubT * 1000) + 'ms';
+    if (!scrubbing && progInput) {
+      var tm = clampN(animT, 0, T_OPEN);
+      progInput.value = Math.round(tm * 1000);
+      if (msNum) msNum.textContent = Math.round(tm * 1000) + 'ms';
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  /* =========================================================
+     6. 交互
+     ========================================================= */
+  function hitTest(x, y) {
+    var hx = G.w * 0.5, hy = G.h * 0.5;
+    var qx = Math.abs(x - G.cx) - (hx - G.r);
+    var qy = Math.abs(y - G.cy) - (hy - G.r);
+    var d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - G.r;
+    return d < 14;
+  }
+
+  function onDown(e) {
+    if (!hitTest(e.clientX, e.clientY)) return;
+    S.drag = true;
+    S.startY = e.clientY;
+    S.startOpen = S.y;
+    S.moved = 0;
+    S.v = 0;
+    S.lastMoveT = performance.now();
+    if (canvas.setPointerCapture && e.pointerId !== undefined) {
+      canvas.setPointerCapture(e.pointerId);
+    }
+    e.preventDefault();
+  }
+
+  function onMove(e) {
+    // 背景轻微视差（幅度减半，且由 frame 里的缓动去平滑）
+    px = (e.clientX / W - 0.5);
+    py = (e.clientY / H - 0.5) * -1;
+    driftTX = px * 0.0028;
+    driftTY = py * 0.0028;
+
+    if (!S.drag) return;
+
+    var dy = e.clientY - S.startY;
+    if (Math.abs(dy) > S.moved) S.moved = Math.abs(dy);
+
+    var range = Math.max(90, openH - CLOSED.h);
+    var ny = S.startOpen + dy / range;
+    ny = Math.max(OVER_DOWN, Math.min(OVER_UP, ny));
+
+    var now = performance.now();
+    var dt = Math.max(0.008, (now - S.lastMoveT) / 1000);
+    var inst = (ny - S.y) / dt;
+    S.v = Math.max(-3.2, Math.min(3.2, inst));
+    S.y = ny;
+    S.lastMoveT = now;
+    e.preventDefault();
+  }
+
+  function onUp(e) {
+    if (!S.drag) return;
+    S.drag = false;
+
+    if (S.moved < 8) {
+      // 视作点击：开 / 合切换
+      S.target = S.target > 0.5 ? 0 : 1;
+      S.v = 0;
+    } else {
+      S.target = S.y > 0.45 ? 1 : 0;
+      // 拖动松手：跳过冲量弧和圆角弧，直接弹簧落位
+      animT = 0.34;
+    }
+    S.lastMoveT = performance.now();
+    if (canvas.releasePointerCapture && e.pointerId !== undefined) {
+      try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+    }
+  }
+
+  canvas.addEventListener('pointerdown', onDown);
+  canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onUp);
+
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' || e.code === 'Enter') {
+      if (e.target && e.target.tagName === 'INPUT') return;
+      e.preventDefault();
+      S.target = S.target > 0.5 ? 0 : 1;
+    }
+  });
+
+  window.addEventListener('resize', function () {
+    resize();
+  });
+
+  /* =========================================================
+     7. 背景切换
+     ========================================================= */
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip[data-mode]'));
+  var fileInput = document.getElementById('file');
+
+  function setMode(m) {
+    S.mode = m;
+    chips.forEach(function (c) {
+      c.classList.toggle('is-on', Number(c.dataset.mode) === m);
+    });
+  }
+
+  chips.forEach(function (c) {
+    c.addEventListener('click', function () {
+      var m = Number(c.dataset.mode);
+      // 「自选图片」先弹选图，真有图了才切过去，取消就保持原来的背景
+      if (m === 3 && !photoReady) return;
+      setMode(m);
+    });
+  });
+
+  var TEX_MAX = 2048;
+
+  // 选进来的图先统一过一遍 2D canvas：一是把手机原图缩到 2048 以内（超 MAX_TEXTURE_SIZE
+  // 会 texImage2D 失败、采样出来就是纯黑），二是把 JPG/PNG/HEIC 各种解码格式统一成 RGBA8。
+  function toUploadable(img) {
+    var iw = img.naturalWidth || img.width;
+    var ih = img.naturalHeight || img.height;
+    if (!iw || !ih) return null;
+    var k = Math.min(1, TEX_MAX / Math.max(iw, ih));
+    var cw = Math.max(1, Math.round(iw * k));
+    var ch = Math.max(1, Math.round(ih * k));
+    var cv = document.createElement('canvas');
+    cv.width = cw;
+    cv.height = ch;
+    var cx = cv.getContext('2d');
+    cx.imageSmoothingEnabled = true;
+    cx.imageSmoothingQuality = 'high';
+    cx.drawImage(img, 0, 0, cw, ch);
+    return cv;
+  }
+
+  function uploadImage(img) {
+    var src = toUploadable(img);
+    if (!src) return;
+
+    if (!photoTex) photoTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, photoTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+
+    // 万一这一档还是失败，减半再传一次
+    if (gl.getError() !== gl.NO_ERROR) {
+      var cv = document.createElement('canvas');
+      cv.width = Math.max(1, src.width >> 1);
+      cv.height = Math.max(1, src.height >> 1);
+      cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+      gl.bindTexture(gl.TEXTURE_2D, photoTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      src = cv;
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    var iw = src.width, ih = src.height;
+    photoAspect = iw / Math.max(1, ih);
+    photoReady = true;
+    setMode(3);
+  }
+
+  function readFile(f) {
+    if (!f) return;
+    var isImg = /^image\//.test(f.type || '') || /\.(jpe?g|png|webp|heic|heif|gif|bmp|avif)$/i.test(f.name || '');
+    if (!isImg) return;
+    var url = URL.createObjectURL(f);
+    var img = new Image();
+    img.onload = function () {
+      uploadImage(img);
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      alert('这张图解码不了（HEIC 之类），换一张 JPG/PNG 试试');
+    };
+    img.src = url;
+  }
+
+  if (fileInput) {
+    fileInput.addEventListener('change', function (e) {
+      readFile(e.target.files && e.target.files[0]);
+    });
+  }
+
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) {
+    e.preventDefault();
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+      readFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  /* =========================================================
+     8. 模糊滑块
+     ========================================================= */
+  var blurInput = document.getElementById('blur');
+  var blurNum = document.getElementById('blurNum');
+  var progInput = document.getElementById('prog');
+  var msNum = document.getElementById('msNum');
+  var slowBtn = document.getElementById('slow');
+
+  if (progInput) {
+    progInput.addEventListener('input', function () {
+      scrubbing = true;
+      scrubT = clampN((parseFloat(progInput.value) || 0) / 1000, 0, T_OPEN);
+    });
+    progInput.addEventListener('change', function () {
+      scrubT = clampN((parseFloat(progInput.value) || 0) / 1000, 0, T_OPEN);
+      scrubbing = false;
+      animT = scrubT;
+      S.y = clampN(springAt(310, 0.58, scrubT / TM), OVER_DOWN, OVER_UP);
+      S.v = 0;
+      S.target = S.y > 0.5 ? 1 : 0;
+      lastTarget = S.target;
+    });
+  }
+
+  var ballInput = document.getElementById('ball');
+  var ballNum = document.getElementById('ballNum');
+  if (ballInput) {
+    var paintBall = function () {
+      if (!ballNum) return;
+      var t = BALL_T;
+      ballNum.textContent = t < 0.34 ? '左' + Math.round((0.5 - t) * 200) + '%'
+        : (t > 0.66 ? '右' + Math.round((t - 0.5) * 200) + '%' : '居中');
+    };
+    ballInput.addEventListener('input', function () {
+      BALL_T = clampN(parseFloat(ballInput.value) || 0, 0, 1);
+      paintBall();
+    });
+    paintBall();
+  }
+
+  if (slowBtn) {
+    slowBtn.addEventListener('click', function () {
+      SPEED = SPEED === 1 ? 0.25 : 1;
+      slowBtn.classList.toggle('is-on', SPEED !== 1);
+    });
+  }
+
+  function syncBlur() {
+    var v = parseFloat(blurInput.value);
+    if (!(v >= 0)) v = 0;
+    BLUR_SET = v;
+    if (blurNum) blurNum.textContent = v.toFixed(1) + 'px';
+    lastBlurPx = -1;     // 强制下一帧重新写入 backdrop-filter
+    syncFrost();
+  }
+
+  if (blurInput) {
+    blurInput.addEventListener('input', syncBlur);
+    blurInput.addEventListener('change', syncBlur);
+    syncBlur();
+  }
+
+  /* =========================================================
+     8.5 圆角滑块：直接改面板展开态的圆角半径（iOS 连续圆角跟着变）
+     ========================================================= */
+  var radInput = document.getElementById('radius');
+  var radNum = document.getElementById('radNum');
+
+  function syncRadius() {
+    var v = parseFloat(radInput.value);
+    if (!(v >= 0)) v = 0;
+    OPEN_R = v;
+    if (radNum) radNum.textContent = Math.round(v) + 'px';
+    lastPathKey = '';    // 强制下一帧重算毛玻璃裁切轮廓
+  }
+
+  if (radInput) {
+    radInput.addEventListener('input', syncRadius);
+    radInput.addEventListener('change', syncRadius);
+    syncRadius();
+  }
+
+  /* ---- 展开大小 ---- */
+  var sizeInput = document.getElementById('size');
+  var sizeNum = document.getElementById('sizeNum');
+  if (sizeInput) {
+    var syncSize = function () {
+      var v = parseFloat(sizeInput.value);
+      if (!(v > 0)) v = 1;
+      SIZE = clampN(v, 0.5, 1);
+      if (sizeNum) sizeNum.textContent = Math.round(SIZE * 100) + '%';
+      layoutMetrics();
+    };
+    sizeInput.addEventListener('input', syncSize);
+    sizeInput.addEventListener('change', syncSize);
+    syncSize();
+  }
+
+  /* ---- 参数区收起 / 展开 ---- */
+  var hudToggle = document.getElementById('hudToggle');
+  var hudBox = document.getElementById('hud');
+  if (hudToggle && hudBox) {
+    hudToggle.addEventListener('click', function () {
+      var min = hudBox.classList.toggle('is-min');
+      hudToggle.textContent = min ? '参数 ▸' : '参数 ▾';
+      hudToggle.setAttribute('aria-expanded', min ? 'false' : 'true');
+      layoutMetrics();
+      setTimeout(layoutMetrics, 360);
+    });
+  }
+
+  /* =========================================================
+     9. 启动
+     ========================================================= */
+  resize();
+  computeGeom();
+  lastT = performance.now();
+  requestAnimationFrame(frame);
+
+  // 入场：先收成小球，再自己弹开一次，让回弹当场可见
+  setTimeout(function () {
+    S.target = 1;
+  }, 700);
+
+})();
+</script>
+</body>
+</html>
