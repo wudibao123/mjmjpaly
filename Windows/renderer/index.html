@@ -11,6 +11,9 @@
 <!-- 背景层：默认原图 / CSS 节奏流 / 自选图片 / 透出桌面 -->
 <div id="bg-layer">
   <div class="aurora"><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i><i class="blob b4"></i></div>
+  <!-- Wallpaper Engine（小红车）：视频/动态预览直接铺在背景层里，液态玻璃从当前帧取样 -->
+  <video id="we-bg-video" muted loop playsinline preload="auto" aria-hidden="true"></video>
+  <img id="we-bg-preview" alt="" draggable="false" aria-hidden="true">
 </div>
 <!-- Folia 系歌词样式的配套背景氛围层（只做叠加光，不抢底层背景） -->
 <div id="folia-bg" aria-hidden="true"><i class="fb-a"></i><i class="fb-b"></i><i class="fb-c"></i></div>
@@ -87,6 +90,19 @@
             <svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8.5 21h7M12 17v4"/><circle cx="12" cy="10.5" r="3.2"/></svg>
             <span>透出桌面</span>
           </button>
+          <button class="bg-mode" data-mode="wallpaper-engine" title="连接 Wallpaper Engine，自动扫描 Steam 小红车壁纸">
+            <svg viewBox="0 0 24 24"><path d="M3.5 14.5l1.7-4.9A2.5 2.5 0 0 1 7.5 8h9a2.5 2.5 0 0 1 2.3 1.6l1.7 4.9"/><path d="M3.5 14.5h17v3.7h-3.2v-1.5H6.7v1.5H3.5z"/><circle cx="7.4" cy="15.6" r="1"/><circle cx="16.6" cy="15.6" r="1"/><path d="M9.5 11h5"/></svg>
+            <span>小红车壁纸</span>
+          </button>
+        </div>
+        <div class="we-section" id="weSection">
+          <div class="we-head">
+            <div class="we-title"><span class="we-dot" id="weDot"></span><span>WALLPAPER ENGINE · 小红车</span></div>
+            <button class="we-refresh" id="weRefreshBtn" type="button" title="重新扫描 Steam 的 Wallpaper Engine 壁纸">重新扫描</button>
+          </div>
+          <div class="we-status" id="weStatus">正在连接本机 Wallpaper Engine…</div>
+          <div class="we-grid" id="weGrid" aria-live="polite"></div>
+          <div class="we-hint" id="weHint">视频、图片可直接作为播放器背景；场景、网页会显示小红车自带的动态预览图，不会在播放器里执行第三方网页或程序。</div>
         </div>
         <div class="folia-bg-title"><span>FOLIA 场景</span></div>
         <div class="bg-modes folia-modes">
@@ -444,7 +460,7 @@
         </div>
         <div class="help-item">
           <div class="help-icon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10.5" r="1.6"/><path d="M3 17.5l5.5-4.5 4 3 3.5-2.5 5 4"/></svg></div>
-          <div class="help-txt"><b>背景四模式</b><span>点「背景」或展开灵动岛「背景」页：默认原图 / CSS 节奏流（随音乐流动）/ 自选图片 / 透出桌面。</span></div>
+          <div class="help-txt"><b>背景与小红车</b><span>点「背景」或展开灵动岛「背景」页：默认原图 / 歌曲封面 / CSS 节奏流 / 自选图片 / 透出桌面 / 小红车壁纸。小红车会自动扫描 Steam 的 Wallpaper Engine，视频和图片可直接铺满背景，场景与网页会显示动态预览图。</span></div>
         </div>
         <div class="help-item">
           <div class="help-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8.5 12h7M12 8.5v7"/></svg></div>

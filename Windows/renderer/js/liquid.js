@@ -183,7 +183,9 @@
 
   function uploadBg(img) {
     const max = 2048;
-    let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    // 除了静态图片，Wallpaper Engine 视频/动态预览也会通过这里上传当前帧（HTMLVideoElement 用 videoWidth/videoHeight）
+    let w = img.naturalWidth || img.videoWidth || img.width, h = img.naturalHeight || img.videoHeight || img.height;
+    if (!w || !h) return;
     const scale = Math.min(1, max / Math.max(w, h));
     w = Math.round(w * scale); h = Math.round(h * scale);
     const cv = document.createElement('canvas');

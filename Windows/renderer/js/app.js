@@ -15,7 +15,7 @@
   /* 背景只保留三种场景：隐现（Folia latent）、丝绸（Mineradio SILK）、音域回响（Mineradio SONIC TOPOGRAPHY）。
      其余场景卡片已从面板删除，旧存值在这里回退，避免重启后套用一个不存在的模式变成黑屏。 */
   const SCENE_BG_MODES = ['fveil', 'mrp0', 'mrp7'];
-  const BG_ALLOWED = ['default', 'cover', 'aurora', 'custom', 'desktop'].concat(SCENE_BG_MODES);
+  const BG_ALLOWED = ['default', 'cover', 'aurora', 'custom', 'desktop', 'wallpaper-engine'].concat(SCENE_BG_MODES);
   /* 背景分组 ↔ 歌词样式分组：Folia 背景配 Folia 歌词，Mineradio 背景配 Mineradio 歌词 */
   const FOLIA_LYRIC = ['still', 'flow', 'mind', 'terrace', 'float', 'monet', 'chorus', 'confide', 'loop', 'mirror', 'chrono', 'sonnet', 'pigment', 'veil'];
   const MR_LYRIC = ['mrcinema', 'mrktv', 'mrglow', 'mrglitch', 'mrfloat', 'mrbilin'];
@@ -25,6 +25,17 @@
   let customBgUrl = null;
   let coverBgUrl = '';      // 当前歌曲封面原图
   let coverBgApplied = '';  // 已送进玻璃的封面地址（去重）
+  /* ===== Wallpaper Engine（小红车）本地壁纸状态 ===== */
+  const weVideo = $('we-bg-video'), wePreviewImg = $('we-bg-preview');
+  const weGrid = $('weGrid'), weStatus = $('weStatus'), weDot = $('weDot'), weRefreshBtn = $('weRefreshBtn'), weHint = $('weHint');
+  let weLibrary = null;
+  let weLoadingPromise = null;
+  let weSelectedId = '';
+  try { weSelectedId = localStorage.getItem('mjmj.weWallpaperId') || ''; } catch (e) {}
+  let weSelected = null;
+  let weGlassTimer = null;
+  let weLiveToken = 0;
+  let weLastLoadAt = 0;
 
   /* 歌曲封面 → 同源代理地址：WebGL 从跨域画布取纹理会被安全策略拒绝，
      走本地服务器的 /proxy 既拿到高清封面又不污染画布。两端同一份实现。 */
@@ -901,10 +912,273 @@
     });
   })();
 
+  /* ===== Wallpaper Engine（小红车）本地壁纸库 =====
+     Steam 创意工坊 / 本地 myprojects 由本地服务只读扫描；视频、图片直接铺在 #bg-layer 里，
+     场景 / 网页 / 应用只展示小红车自带的动态预览图，不执行第三方 HTML 或程序。 */
+  const WE_KIND_LABEL = { video: '视频', image: '图片', scene: '场景', web: '网页', application: '应用', unknown: '壁纸' };
+
+  function setWeStatus(text, state) {
+    if (weStatus) {
+      weStatus.textContent = text;
+      weStatus.classList.toggle('error', state === 'offline');
+    }
+    if (weDot) weDot.className = 'we-dot' + (state ? ' ' + state : '');
+  }
+
+  function weItemById(id) {
+    if (!weLibrary || !Array.isArray(weLibrary.items)) return null;
+    return weLibrary.items.find((item) => item.id === id) || null;
+  }
+
+  function syncWeSelectionUI() {
+    if (!weGrid) return;
+    const activeMode = bgMode === 'wallpaper-engine';
+    weGrid.querySelectorAll('.we-card').forEach((card) => {
+      const selected = card.dataset.id === weSelectedId;
+      card.classList.toggle('selected', selected);
+      card.classList.toggle('active', activeMode && selected);
+      card.setAttribute('aria-pressed', activeMode && selected ? 'true' : 'false');
+    });
+  }
+
+  function renderWeLibrary() {
+    if (!weGrid) return;
+    weGrid.textContent = '';
+    const items = (weLibrary && weLibrary.items) || [];
+    if (!items.length) {
+      if (weHint) weHint.classList.remove('show');
+      syncWeSelectionUI();
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    items.forEach((item) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'we-card';
+      card.dataset.id = item.id;
+      card.title = item.title;
+      card.setAttribute('aria-label', (WE_KIND_LABEL[item.kind] || '壁纸') + '：' + item.title);
+
+      const thumb = document.createElement('div');
+      thumb.className = 'we-thumb';
+      if (item.previewUrl) {
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.draggable = false;
+        img.alt = '';
+        img.src = item.previewUrl;
+        img.addEventListener('error', () => {
+          if (img.parentNode) img.parentNode.removeChild(img);
+          if (!thumb.querySelector('.we-thumb-empty')) {
+            const empty = document.createElement('div');
+            empty.className = 'we-thumb-empty';
+            empty.textContent = '无预览';
+            thumb.appendChild(empty);
+          }
+        });
+        thumb.appendChild(img);
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'we-thumb-empty';
+        empty.textContent = '无预览';
+        thumb.appendChild(empty);
+      }
+      const badge = document.createElement('span');
+      badge.className = 'we-badge ' + (WE_KIND_LABEL[item.kind] ? item.kind : 'unknown');
+      badge.textContent = WE_KIND_LABEL[item.kind] || '壁纸';
+      thumb.appendChild(badge);
+      if (!item.playable && item.hasPreview) {
+        const tag = document.createElement('span');
+        tag.className = 'we-preview-tag';
+        tag.textContent = item.previewAnimated ? '动态预览' : '预览图';
+        thumb.appendChild(tag);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'we-meta';
+      const name = document.createElement('div');
+      name.className = 'we-name';
+      name.textContent = item.title;
+      const sub = document.createElement('div');
+      sub.className = 'we-sub';
+      sub.textContent = (item.sourceLabel || '本地项目') + (item.workshopId ? ' · ' + item.workshopId : '') + (item.playable ? '' : ' · 仅预览');
+      meta.appendChild(name);
+      meta.appendChild(sub);
+      card.appendChild(thumb);
+      card.appendChild(meta);
+      frag.appendChild(card);
+    });
+    weGrid.appendChild(frag);
+    if (weHint) weHint.classList.add('show');
+    syncWeSelectionUI();
+  }
+
+  function stopWeLive() {
+    weLiveToken++;
+    if (weGlassTimer) { clearInterval(weGlassTimer); weGlassTimer = null; }
+    if (weVideo) {
+      try { weVideo.pause(); } catch (e) {}
+      weVideo.style.display = 'none';
+      if (weVideo.getAttribute('src')) {
+        weVideo.removeAttribute('src');
+        try { weVideo.load(); } catch (e) {}
+      }
+    }
+    if (wePreviewImg) {
+      wePreviewImg.style.display = 'none';
+      if (wePreviewImg.getAttribute('src')) wePreviewImg.removeAttribute('src');
+    }
+  }
+
+  function startWeGlassPolling(source) {
+    const token = weLiveToken;
+    if (weGlassTimer) { clearInterval(weGlassTimer); weGlassTimer = null; }
+    // 视频/动态 GIF 用当前帧持续更新玻璃纹理；背景本身由 <video>/<img> 原生播放，保持 60fps 流畅
+    weGlassTimer = setInterval(() => {
+      if (token !== weLiveToken || bgMode !== 'wallpaper-engine') return;
+      try {
+        const w = source.videoWidth || source.naturalWidth || 0;
+        const h = source.videoHeight || source.naturalHeight || 0;
+        if (w > 0 && h > 0) Liquid.uploadBg(source);
+      } catch (e) {}
+    }, 80);
+  }
+
+  function applyWallpaperEngineBg() {
+    stopWeLive();
+    const item = weSelected || weItemById(weSelectedId);
+    if (!item) {
+      if (!weLibrary) loadWallpaperEngine(false);
+      Liquid.setBgFromUrl('/assets/default-bg.png');
+      return;
+    }
+    weSelected = item;
+    if (item.playable && item.renderKind === 'video' && item.mediaUrl && weVideo) {
+      if (wePreviewImg) wePreviewImg.style.display = 'none';
+      weVideo.style.display = 'block';
+      weVideo.muted = true;
+      weVideo.defaultMuted = true;
+      weVideo.loop = true;
+      weVideo.playsInline = true;
+      weVideo.setAttribute('playsinline', '');
+      weVideo.setAttribute('muted', '');
+      weVideo.src = item.mediaUrl;
+      Liquid.clearBg(); // 第一帧到达前先用程序化玻璃，视频开始播放后每 80ms 同步当前帧
+      const playing = weVideo.play();
+      if (playing && typeof playing.catch === 'function') playing.catch(() => {});
+      startWeGlassPolling(weVideo);
+      return;
+    }
+    if (item.playable && item.renderKind === 'image' && item.mediaUrl && wePreviewImg) {
+      wePreviewImg.style.display = 'block';
+      wePreviewImg.src = item.mediaUrl;
+      Liquid.setBgFromUrl(item.mediaUrl);
+      if (item.previewAnimated || /\.gif(?:$|\?)/i.test(item.mediaUrl)) startWeGlassPolling(wePreviewImg);
+      return;
+    }
+    if (item.previewUrl && wePreviewImg) {
+      wePreviewImg.style.display = 'block';
+      wePreviewImg.src = item.previewUrl;
+      Liquid.setBgFromUrl(item.previewUrl);
+      if (item.previewAnimated) startWeGlassPolling(wePreviewImg);
+      return;
+    }
+    Liquid.setBgFromUrl('/assets/default-bg.png');
+  }
+
+  function loadWallpaperEngine(force) {
+    if (weLoadingPromise) return weLoadingPromise;
+    if (!force && weLibrary && Date.now() - weLastLoadAt < 15000) {
+      renderWeLibrary();
+      return Promise.resolve(weLibrary);
+    }
+    setWeStatus(force ? '正在重新扫描 Steam 的小红车壁纸…' : '正在连接本机 Wallpaper Engine…', 'busy');
+    if (weRefreshBtn) { weRefreshBtn.disabled = true; weRefreshBtn.textContent = '扫描中…'; }
+    weLoadingPromise = fetch('/api/wallpaper-engine/library' + (force ? '?refresh=1' : ''), { cache: 'no-store' })
+      .then((r) => r.json().then((json) => ({ ok: r.ok, json })))
+      .then(({ ok, json }) => {
+        if (!ok || !json || !json.ok) throw new Error((json && json.error) || '扫描接口返回异常');
+        weLibrary = json;
+        weLastLoadAt = Date.now();
+        const items = json.items || [];
+        weSelected = weSelectedId ? (items.find((item) => item.id === weSelectedId) || null) : null;
+        if (!json.installed) {
+          setWeStatus('未找到 Wallpaper Engine，请确认已通过 Steam 安装并至少运行过一次', 'offline');
+        } else if (!items.length) {
+          setWeStatus('已连接 Wallpaper Engine，但没有扫描到壁纸项目', 'online');
+        } else {
+          const st = json.stats || {};
+          const parts = [];
+          if (st.video) parts.push('视频 ' + st.video);
+          if (st.image) parts.push('图片 ' + st.image);
+          if (st.scene) parts.push('场景 ' + st.scene);
+          if (st.web) parts.push('网页 ' + st.web);
+          if (st.application) parts.push('应用 ' + st.application);
+          let line = '已连接 · ' + items.length + ' 张壁纸';
+          if (parts.length) line += '（' + parts.join(' · ') + '）';
+          if (st.previewOnly) line += ' · ' + st.previewOnly + ' 张仅预览';
+          setWeStatus(line, 'online');
+        }
+        renderWeLibrary();
+        if (bgMode === 'wallpaper-engine') {
+          if (weSelectedId && !weSelected) {
+            toast('之前选择的小红车壁纸已不在本地库中，已切回默认背景');
+            weSelectedId = '';
+            try { localStorage.removeItem('mjmj.weWallpaperId'); } catch (e) {}
+            bgMode = 'default';
+            try { localStorage.setItem('mjmj.bgMode', bgMode); } catch (e) {}
+            document.querySelectorAll('.bg-mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === bgMode));
+            applyBgMode();
+          } else {
+            applyWallpaperEngineBg();
+          }
+        }
+        return weLibrary;
+      })
+      .catch((err) => {
+        setWeStatus('扫描失败：' + (err && err.message ? err.message : '无法连接本地服务'), 'offline');
+        if (bgMode === 'wallpaper-engine' && !weSelected) Liquid.setBgFromUrl('/assets/default-bg.png');
+        return null;
+      })
+      .finally(() => {
+        weLoadingPromise = null;
+        if (weRefreshBtn) { weRefreshBtn.disabled = false; weRefreshBtn.textContent = '重新扫描'; }
+      });
+    return weLoadingPromise;
+  }
+
+  function selectWallpaperById(id) {
+    const item = weItemById(id);
+    if (!item) return false;
+    weSelectedId = item.id;
+    weSelected = item;
+    try { localStorage.setItem('mjmj.weWallpaperId', item.id); } catch (e) {}
+    bgMode = 'wallpaper-engine';
+    document.querySelectorAll('.bg-mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === bgMode));
+    applyBgMode();
+    const note = item.playable ? (item.renderKind === 'video' ? '视频壁纸' : '图片壁纸') : '小红车动态预览';
+    const shortTitle = item.title.length > 22 ? item.title.slice(0, 22) + '…' : item.title;
+    toast('已应用' + note + '：' + shortTitle);
+    return true;
+  }
+
+  async function activateWallpaperModeFromButton() {
+    const lib = weLibrary || await loadWallpaperEngine(false);
+    const items = (lib && lib.items) || [];
+    if (!items.length) {
+      toast(lib && !lib.installed ? '没有找到 Wallpaper Engine' : '没有扫描到可用的小红车壁纸');
+      return;
+    }
+    const pick = (weSelectedId && items.find((item) => item.id === weSelectedId)) || items.find((item) => item.playable) || items[0];
+    if (pick) selectWallpaperById(pick.id);
+  }
+
   function applyBgMode() {
     /* 选了什么就记什么：以前只改内存不落盘，重启读回来永远是旧值/空值，
        表现就是「上次明明选了场景，下次打开变成一片黑」。 */
     try { localStorage.setItem('mjmj.bgMode', bgMode); } catch (e) {}
+    if (bgMode !== 'wallpaper-engine') stopWeLive();
     bgLayer.dataset.mode = bgMode;
     document.body.dataset.foliaBg = FOLIA_BG_MODES.indexOf(bgMode) >= 0 ? bgMode : '';
     bgLayer.style.setProperty('--custom-bg', bgMode === 'custom' && customBgUrl ? `url('${customBgUrl}')` : 'none');
@@ -923,6 +1197,9 @@
         if (desktopTimer) clearInterval(desktopTimer);
         desktopTimer = setInterval(refreshDesktopBg, 4000);
       }
+    } else if (bgMode === 'wallpaper-engine') {
+      if (desktopTimer) { clearInterval(desktopTimer); desktopTimer = null; }
+      applyWallpaperEngineBg();
     } else if (bgMode === 'cover') {
       if (desktopTimer) { clearInterval(desktopTimer); desktopTimer = null; }
       applyCoverBg(true);
@@ -948,15 +1225,35 @@
     } else if (MR_BG_MODES.indexOf(bgMode) >= 0 && FOLIA_LYRIC.indexOf(lyricStyle) >= 0) {
       applyLyricStyle(localStorage.getItem('mjmj.mrLyric') || 'mrcinema');
     }
+    syncWeSelectionUI();
   }
   document.querySelectorAll('.bg-mode').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.dataset.mode === 'wallpaper-engine' && !weSelectedId) {
+        activateWallpaperModeFromButton();
+        return;
+      }
       document.querySelectorAll('.bg-mode').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       bgMode = btn.dataset.mode;
       applyBgMode();
     });
   });
+  if (weGrid) {
+    weGrid.addEventListener('click', (e) => {
+      const card = e.target.closest('.we-card');
+      if (!card) return;
+      if (selectWallpaperById(card.dataset.id)) e.stopPropagation();
+    });
+  }
+  if (weRefreshBtn) {
+    weRefreshBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      loadWallpaperEngine(true);
+    });
+  }
+  if (tabBg) tabBg.addEventListener('click', () => { loadWallpaperEngine(false); });
   $('bgPickBtn').addEventListener('click', () => $('bgFile').click());
   $('bgFile').addEventListener('change', (e) => {
     const f = e.target.files[0];
@@ -1880,6 +2177,7 @@
   /* ===== 启动 ===== */
   (async function boot() {
     applyBgMode();
+    loadWallpaperEngine(false);
     await NCM.loadPlatforms();
     await loadAccounts();
     renderPlatformBar();

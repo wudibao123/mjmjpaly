@@ -10,6 +10,7 @@ const NeteaseCloudMusicApi = require('NeteaseCloudMusicApi');
 const QRCode = require('qrcode');
 const providers = require('./providers');
 const { parseId } = require('./providers/common');
+const wallpaperEngine = require('./wallpaper-engine');
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -142,6 +143,8 @@ async function start(opts) {
   // 2) 主服务
   const app = express();
   app.use(express.json({ limit: '10mb' }));
+  // Wallpaper Engine（小红车）本地壁纸库：只读扫描 Steam，接口在 /api 反向代理之前注册
+  wallpaperEngine.registerRoutes(app);
 
   // ===== 多平台音源 =====
   const providersDir = path.join(dataDir, 'providers');
